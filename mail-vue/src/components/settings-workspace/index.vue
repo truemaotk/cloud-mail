@@ -46,7 +46,7 @@ watch(() => active.value.key, () => scrollArea.value?.scrollTo(0, 0), { flush: '
 
 .settings-workspace {
   display: grid;
-  grid-template-columns: 192px minmax(0, 1fr);
+  grid-template-columns: clamp(160px, 18%, 208px) minmax(0, 1fr);
   gap: var(--mail-shell-gutter);
   height: 100%;
   min-height: 0;
@@ -77,8 +77,8 @@ watch(() => active.value.key, () => scrollArea.value?.scrollTo(0, 0), { flush: '
   position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-height: 32px;
+  gap: 10px;
+  min-height: 36px;
   padding: 4px 8px;
   border-radius: var(--mail-radius-control);
   color: var(--mac-text);
@@ -119,7 +119,7 @@ watch(() => active.value.key, () => scrollArea.value?.scrollTo(0, 0), { flush: '
 
 .section-heading,
 .section-body {
-  padding: 20px 24px;
+  padding: clamp(18px, 2vw, 26px) clamp(20px, 2.4vw, 32px);
 }
 
 .section-body {
@@ -156,8 +156,7 @@ watch(() => active.value.key, () => scrollArea.value?.scrollTo(0, 0), { flush: '
   }
 
   .settings-index {
-    display: flex;
-    flex-wrap: wrap;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr));
   }
 
   .settings-index > p {

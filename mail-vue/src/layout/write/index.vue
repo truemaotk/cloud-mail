@@ -414,7 +414,9 @@ function openReply(email) {
 
   email.subject = email.subject || ''
 
-  form.receiveEmail.push(email.sendEmail)
+  const ownSentMessage = email.type === 1 && senderOptions.value.some(account => account.accountId === email.accountId)
+  const replyAddress = ownSentMessage ? email.toEmail : email.sendEmail
+  if (replyAddress) form.receiveEmail.push(replyAddress)
   form.subject = (
       email.subject.startsWith('Re:') ||
       email.subject.startsWith('Re：') ||
@@ -682,7 +684,7 @@ async function close() {
 .compose-field {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
-  column-gap: 4px;
+  column-gap: 8px;
   align-items: center;
   min-height: 40px;
   padding-inline: var(--compose-gutter) 8px;
@@ -695,7 +697,7 @@ async function close() {
 
 .compose-from :deep(.el-select) { width: min(260px, 100%); min-width: 0; }
 .compose-from :deep(.el-select__wrapper) { padding: 0 8px 0 0; box-shadow: none; }
-.compose-label { color: var(--mac-text); font-weight: 600; text-align: start; white-space: nowrap; }
+.compose-label { color: var(--mac-text-2); font-weight: 600; text-align: start; white-space: nowrap; }
 .compose-address { color: var(--mac-text); }
 /* 收件人胶囊左移，胶囊里的文字与「发件人」「主题」的值起点对齐 */
 .compose-field :deep(.el-input-tag__inner) { margin-inline-start: -8px; }
@@ -703,7 +705,7 @@ async function close() {
 .compose-field :deep(.el-input-tag__inner .el-tag ~ .el-input-tag__input) { margin-inline-start: 0; }
 .compose-field :deep(.el-input__wrapper),
 .compose-field :deep(.el-input-tag) { box-shadow: none; padding-inline: 0; min-width: 0; }
-.compose-field:focus-within .compose-label { color: var(--mac-text); }
+.compose-field:focus-within .compose-label { color: var(--mac-accent-ink); }
 
 .recipient-tools { gap: 3px; }
 .recipient-tools button {

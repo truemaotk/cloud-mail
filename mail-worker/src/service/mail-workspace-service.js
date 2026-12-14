@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, inArray, isNull, ne, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNull, ne, notInArray, or, sql } from 'drizzle-orm';
 import { emailConst, isDel } from '../const/entity-const';
 import account from '../entity/account';
 import email from '../entity/email';
@@ -12,8 +12,9 @@ import emailService from './email-service';
 import attService from './att-service';
 import starService from './star-service';
 import labels, { messageHasLabel } from './label-service';
+import { attachReceipt } from '../entity/resend-receipt';
 
-const folders = new Set(['inbox', 'starred', 'snoozed', 'sent', 'archived', 'spam', 'trash']);
+const folders = new Set(['inbox', 'starred', 'snoozed', 'sent', 'archived', 'spam', 'trash', 'all-mail']);
 const placements = new Set(['archived', 'spam', 'snoozed']);
 
 function fail(key, code = 400) {
@@ -51,6 +52,9 @@ function folderCondition(folder, now, userId) {
 		case 'inbox':
 		case 'sent':
 			return inNormalFolder(now);
+		case 'all-mail':
+			return and(or(isNull(state.folder), ne(state.folder, 'spam')),
+				or(isNull(email.status), notInArray(email.status, [emailConst.status.SAVING, emailConst.status.NOONE])));
 		case 'starred':
 			return and(starredBy(userId), or(isNull(state.folder), ne(state.folder, 'spam')));
 		case 'snoozed':
@@ -63,6 +67,7 @@ function folderCondition(folder, now, userId) {
 
 async function mailboxScope(c, params, userId) {
 	if (!folders.has(params.folder)) fail('workspaceInvalidAction');
+	if (params.folder === 'all-mail') return { allReceive: true };
 	const accountId = Number(params.accountId);
 	const selected = await orm(c).select({ allReceive: account.allReceive }).from(account)
 		.where(and(eq(account.accountId, accountId), eq(account.userId, userId), eq(account.isDel, isDel.NORMAL))).get();
@@ -103,6 +108,11 @@ function statusColumns(userId) {
 	return { isStar: starredBy(userId).as('isStar'), snoozedUntil: state.snoozedUntil };
 }
 
+function personalFolder(row, now) {
+	if (row.folder && (row.folder !== 'snoozed' || row.snoozedUntil > now)) return row.folder;
+	return row.type === emailConst.type.SEND ? 'sent' : 'inbox';
+}
+
 export default {
 	async list(c, params, userId) {
 		await ensureMailboxMessageState(c.env.db);
@@ -113,8 +123,10 @@ export default {
 		const size = Math.min(50, Math.max(1, Math.trunc(Number(params.size) || 25)));
 		const offset = Math.max(0, Math.min(1_000_000, Math.trunc(Number(params.offset) || 0)));
 		const db = orm(c);
+		const columns = { ...emailBriefColumns, ...statusColumns(userId) };
+		if (params.folder === 'all-mail') columns.mailboxAddress = account.email;
 		const [list, result, next] = await Promise.all([
-			withMailRelations(db.select({ ...emailBriefColumns, ...statusColumns(userId) }))
+			withMailRelations(db.select(columns))
 				.where(where).orderBy(desc(email.emailId)).limit(size).offset(offset).all(),
 			withMailRelations(db.select({ total: sql`count(*)`.mapWith(Number) })).where(where).get(),
 			withMailRelations(db.select({ next: sql`min(${state.snoozedUntil})`.mapWith(Number) }))
@@ -129,9 +141,17 @@ export default {
 		const [emailId] = messageIds([Number(params.emailId)]);
 		const scope = await mailboxScope(c, params, userId);
 		const labelId = await listLabelId(c, params, userId);
-		const row = await withMailRelations(orm(c).select({ ...emailListColumns, ...statusColumns(userId) }))
-			.where(and(eq(email.emailId, emailId), filtersFor({ folder: params.folder, labelId }, scope, userId, Date.now()))).get();
+		const now = Date.now();
+		const columns = { ...emailListColumns, ...statusColumns(userId) };
+		if (params.folder === 'all-mail') columns.folder = state.folder;
+		const row = await withMailRelations(orm(c).select(columns))
+			.where(and(eq(email.emailId, emailId), filtersFor({ folder: params.folder, labelId }, scope, userId, now))).get();
 		if (!row) fail('workspaceMissingMessage', 404);
+		if (params.folder === 'all-mail') {
+			row.personalFolder = personalFolder(row, now);
+			delete row.folder;
+		}
+		await attachReceipt(c.env.db, row);
 		await emailService.emailAddAtt(c, [row]);
 		await addLabels(c, userId, [row]);
 		return row;
@@ -144,9 +164,7 @@ export default {
 		const row = await withMailRelations(orm(c).select({ folder: state.folder, ...statusColumns(userId) }))
 			.where(ownedMail(c, userId, [message.emailId], false)).get();
 		if (!row) return null;
-		const folder = row.folder && (row.folder !== 'snoozed' || row.snoozedUntil > Date.now())
-			? row.folder : message.type === emailConst.type.SEND ? 'sent' : 'inbox';
-		return { folder, isStar: row.isStar };
+		return { folder: personalFolder({ ...row, type: message.type }, Date.now()), isStar: row.isStar };
 	},
 
 	async move(c, params, userId) {

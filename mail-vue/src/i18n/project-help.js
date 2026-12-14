@@ -1,6 +1,6 @@
 export const zh = {
     title: '获取帮助',
-    intro: '联系项目维护者、反馈使用问题，或查看 mail 的新版本。',
+    intro: '联系项目维护者、反馈使用问题，或查看 Mail 的新版本。',
     contacts: '联系维护者',
     github: '项目仓库',
     wechat: '微信',
@@ -47,7 +47,7 @@ export const zh = {
 
 export const en = {
     title: 'Project help',
-    intro: 'Contact the maintainer, report an issue, or check for a new version of mail.',
+    intro: 'Contact the maintainer, report an issue, or check for a new version of Mail.',
     contacts: 'Contact the maintainer',
     github: 'Project repository',
     wechat: 'WeChat',

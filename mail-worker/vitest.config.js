@@ -9,6 +9,7 @@ export default defineWorkersConfig({
 					compatibilityDate: '2025-03-10',
 					d1Databases: ['db'],
 					kvNamespaces: ['kv'],
+					r2Buckets: ['relay_outbox', 'relay_test_storage'],
 					bindings: {
 						admin: 'admin@notify.test',
 						domain: ['notify.test'],

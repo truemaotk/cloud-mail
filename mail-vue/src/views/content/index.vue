@@ -66,15 +66,15 @@
                 <el-dropdown v-if="canReply || readState" trigger="click" placement="bottom-end" :show-arrow="false" @command="headerCommand">
                   <ToolbarButton icon="more-vertical" :label="$t('mailMoreMessageActions')" />
                   <template #dropdown>
-                    <el-dropdown-menu>
-                      <el-dropdown-item v-if="canReply" command="reply"><NavigationIcon name="reply" :size="16" />{{ $t('reply') }}</el-dropdown-item>
-                      <el-dropdown-item v-if="canReply" command="forward"><NavigationIcon name="forward" :size="16" />{{ $t('forward') }}</el-dropdown-item>
+                    <el-dropdown-menu class="mail-command-menu">
+                      <el-dropdown-item v-if="canReply" command="reply"><NavigationIcon name="reply" :size="16" /><span>{{ $t('reply') }}</span></el-dropdown-item>
+                      <el-dropdown-item v-if="canReply" command="forward"><NavigationIcon name="forward" :size="16" /><span>{{ $t('forward') }}</span></el-dropdown-item>
                       <template v-if="readState">
                         <el-dropdown-item command="read" :divided="canReply" :disabled="readBusy">
-                          <NavigationIcon name="mark-read" :size="16" />{{ $t('markAsRead') }}
+                          <NavigationIcon name="mark-read" :size="16" /><span>{{ $t('markAsRead') }}</span>
                         </el-dropdown-item>
                         <el-dropdown-item command="unread" :disabled="readBusy">
-                          <NavigationIcon name="mail" :size="16" />{{ $t('mailMarkedUnread') }}
+                          <NavigationIcon name="mail" :size="16" /><span>{{ $t('mailMarkedUnread') }}</span>
                         </el-dropdown-item>
                       </template>
                     </el-dropdown-menu>
@@ -85,6 +85,22 @@
             <el-alert v-if="email.status === 3" :closable="false" :title="toMessage(email.message)" class="email-msg" type="error" show-icon />
             <el-alert v-if="email.status === 4" :closable="false" :title="$t('complained')" class="email-msg" type="warning" show-icon />
             <el-alert v-if="email.status === 5" :closable="false" :title="$t('delayed')" class="email-msg" type="warning" show-icon />
+            <section v-if="email.receipt" class="send-receipt" :aria-label="$t('receiptTitle')">
+              <div class="receipt-heading">
+                <strong>{{ $t('receiptTitle') }}</strong>
+                <ToolbarButton icon="refresh" :busy="receiptBusy" :label="$t('receiptRefresh')" @click="emit('refresh-receipt')" />
+              </div>
+              <dl class="receipt-events" aria-live="polite">
+                <div v-for="event in receiptEvents" :key="event.icon" :class="{ confirmed: event.time }">
+                  <NavigationIcon :name="event.icon" :size="16" />
+                  <dt>{{ $t(event.label) }}</dt>
+                  <dd v-if="event.time"><time :datetime="event.time">{{ tzDayjs(event.time).format('YYYY-MM-DD HH:mm:ss') }}</time></dd>
+                </div>
+              </dl>
+              <p v-if="email.receipt.openedAt">{{ $t('receiptOpenHint') }}</p>
+              <p v-else-if="email.receipt.trackOpens === 0">{{ $t('receiptTrackingOff') }}</p>
+              <p v-if="multipleRecipients">{{ $t('receiptMultiple') }}</p>
+            </section>
           </header>
           <div class="reader-body">
             <ShadowHtml v-if="email.content" class="shadow-html" :html="formatImage(email.content)" />
@@ -106,6 +122,7 @@
                   <ToolbarButton v-if="isImage(att.filename)" icon="eye" :label="$t('preview')" @click="showImage(att.key)" />
                   <a class="toolbar-button" :href="cvtR2Url(att.key)" :aria-label="$t('download') + ' ' + att.filename"
                      :title="$t('download')" download>
+                    <span class="toolbar-button-surface" aria-hidden="true" />
                     <NavigationIcon name="download" />
                   </a>
                 </div>
@@ -145,7 +162,7 @@ import {emailDelete, emailRead} from "@/request/email.js";
 import {useEmailStore} from "@/store/email.js";
 import {useAccountStore} from "@/store/account.js";
 import {useUserStore} from "@/store/user.js";
-import {formatDetailDate, formatHeaderDate} from "@/utils/day.js";
+import {formatDetailDate, formatHeaderDate, tzDayjs} from "@/utils/day.js";
 import {starAdd, starCancel} from "@/request/star.js";
 import {getExtName, formatBytes} from "@/utils/file-utils.js";
 import {cvtR2Url,toOssDomain} from "@/utils/convert.js";
@@ -157,8 +174,8 @@ import {useI18n} from "vue-i18n";
 import {EmailUnreadEnum} from "@/enums/email-enum.js";
 import {hasPerm} from "@/perm/perm.js";
 import { mailFolders } from '@/utils/mail-workspace.js'
-const props = defineProps({ embedded: Boolean, readState: String, readBusy: Boolean })
-const emit = defineEmits(['toggle-star', 'mark'])
+const props = defineProps({ embedded: Boolean, readState: String, readBusy: Boolean, receiptBusy: Boolean })
+const emit = defineEmits(['toggle-star', 'mark', 'refresh-receipt'])
 const { t } = useI18n()
 
 const uiStore = useUiStore();
@@ -211,6 +228,16 @@ function addresses(value) {
   }
 }
 const recipientAddresses = computed(() => addresses(email.value.recipient))
+const multipleRecipients = computed(() => [email.value.recipient, email.value.cc, email.value.bcc]
+  .flatMap(list => addresses(list).split('、')).filter(Boolean).length > 1)
+const receiptEvents = computed(() => {
+  const receipt = email.value.receipt
+  if (!receipt) return []
+  return [
+    { icon: 'mail-delivered', label: receipt.deliveredAt ? 'receiptDelivered' : 'receiptNoDelivery', time: receipt.deliveredAt },
+    { icon: 'eye', label: receipt.openedAt ? 'receiptOpened' : 'receiptUnknown', time: receipt.openedAt },
+  ]
+})
 const recipientShort = computed(() => {
   const list = (recipientAddresses.value || email.value.toEmail || '').split('、').filter(Boolean)
   if (!list.length) return '—'
@@ -448,7 +475,7 @@ const handleDelete = () => {
   --message-indent: calc(var(--avatar-size) + var(--avatar-gap));
   padding: 24px var(--reader-gutter) calc(var(--reader-dock) + 24px);
 }
-.subject-row, .reader-body, .email-msg, .att {
+.subject-row, .reader-body, .email-msg, .att, .send-receipt {
   margin-inline-start: var(--message-indent);
 }
 .subject-row {
@@ -457,6 +484,25 @@ const handleDelete = () => {
   gap: 8px 10px;
   margin-block-end: 20px;
 }
+.send-receipt {
+  margin-top: 14px;
+  width: auto;
+  max-inline-size: 28rem;
+  padding: 8px 12px 10px;
+  border: 1px solid var(--mac-line);
+  border-radius: var(--mail-radius-control);
+  background: var(--mac-chrome);
+  font-size: 12px;
+}
+.receipt-heading, .receipt-events { display: flex; align-items: center; gap: 8px 20px; }
+.receipt-heading { justify-content: space-between; margin-bottom: 4px; }
+.receipt-heading :deep(.toolbar-button) { width: 28px; height: 28px; }
+.receipt-events { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10.25rem), 1fr)); align-items: start; margin: 0; }
+.receipt-events > div { display: grid; grid-template-columns: 16px 1fr; gap: 2px 7px; align-items: center; color: var(--mac-text-2); }
+.receipt-events .confirmed { color: var(--mac-text); }
+.receipt-events .confirmed svg { color: var(--mac-accent-ink); }
+.receipt-events dd { grid-column: 2; margin: 0; font-variant-numeric: tabular-nums; color: var(--mac-text-2); }
+.send-receipt p { margin-top: 6px; color: var(--mac-text-2); line-height: 1.5; }
 .email-title {
   flex: 0 1 auto;
   min-width: 0;
@@ -702,14 +748,14 @@ const handleDelete = () => {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  min-width: 104px;
+  min-width: 90px;
   height: 38px;
-  padding-inline: 18px 22px;
-  border-radius: 19px;
+  padding-inline: 14px;
+  border-radius: var(--r-control);
   background: var(--glass-bg-strong);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
-  box-shadow: var(--glass-edge), 0 0 0 1px var(--mac-line-strong), 0 4px 14px rgb(0 0 0 / 8%);
+  box-shadow: inset 0 0 0 1px var(--mac-line-strong), var(--glass-control-shadow);
   color: var(--mac-text);
   font-size: var(--mac-fs-chrome);
   font-weight: 500;
@@ -749,7 +795,7 @@ const handleDelete = () => {
     --avatar-size: 36px;
     --avatar-gap: 10px;
   }
-  .subject-row, .reader-body, .email-msg, .att {
+  .subject-row, .reader-body, .email-msg, .att, .send-receipt {
     margin-inline-start: 0;
   }
   .reader-footer { inset-inline-start: calc(var(--reader-gutter) - 8px); }

@@ -22,6 +22,8 @@ const exclude = [
 ];
 
 const requirePerms = [
+	'/setting/domains',
+	'/setting/sendingAccounts',
 	'/email/send',
 	'/email/delete',
 	'/account/list',
@@ -85,7 +87,7 @@ const premKey = {
 	'all-email:query': ['/allEmail/list', '/allEmail/detail', '/allEmail/latest'],
 	'all-email:delete': ['/allEmail/delete','/allEmail/batchDelete'],
 	'setting:query': ['/setting/query', '/setting/chatBots/status'],
-	'setting:set': ['/setting/set', '/setting/dailySendLimit', '/setting/setBackground','/setting/deleteBackground','/setting/setBlacklist',
+	'setting:set': ['/setting/domains', '/setting/sendingAccounts', '/setting/set', '/setting/dailySendLimit', '/setting/setBackground','/setting/deleteBackground','/setting/setBlacklist',
 		'/setting/chatBots/save/', '/setting/chatBots/test/', '/setting/chatBots/retry/'],
 	'analysis:query': ['/analysis/echarts'],
 	'reg-key:add': ['/regKey/add'],

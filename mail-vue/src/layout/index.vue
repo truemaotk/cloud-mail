@@ -1,5 +1,6 @@
 <template>
-  <el-container class="layout" :class="{ 'mail-shell-dark': uiStore.dark, 'mobile-nav-open': isMobile && uiStore.asideShow }">
+  <el-container class="layout" :class="{ 'mail-shell-dark': uiStore.dark, 'mobile-nav-open': isMobile && uiStore.asideShow, 'resizing-sidebar': dragWidth !== null }"
+                :style="{ '--mail-sidebar-width': sidebarWidth + 'px', '--rail-width': railWidth + 'px' }">
     <el-aside
         id="mail-sidebar"
         ref="sidebarRef"
@@ -10,7 +11,10 @@
         @keydown="onSidebarKeydown"
         :inert="isMobile && !uiStore.asideShow"
         :class="uiStore.asideShow ? 'aside-show' : 'el-aside-hide'">
-      <Aside :compact="!isMobile && !uiStore.asideShow" />
+      <Aside :compact="!isMobile && railWidth < collapseThreshold" />
+      <PaneGrip v-if="!isMobile" class="title-grip" toggleable controls="mail-sidebar" :label="$t('resizeMailSidebar')" :hint="$t('resizeMailSidebarHint')"
+                :value="railWidth" :min="compactWidth" :max="maxWidth" @resize="resizeSidebar" @commit="commitWidth"
+                @dragging="onDragState" @toggle="toggleSidebar" />
     </el-aside>
     <div
         :class="(uiStore.asideShow && isMobile)? 'overlay-show':'overlay-hide'"
@@ -19,7 +23,7 @@
     <el-container class="main-container" :inert="isMobile && uiStore.asideShow">
       <el-main>
         <el-header>
-            <Header />
+          <Header />
         </el-header>
         <Main />
       </el-main>
@@ -31,9 +35,10 @@
 
 <script setup>
 import Aside from '@/layout/aside/index.vue'
+import PaneGrip from '@/components/pane-grip/index.vue'
 import Header from '@/layout/header/index.vue'
 import Main from '@/layout/main/index.vue'
-import { ref, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
+import { computed, ref, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
 import {useUiStore} from "@/store/ui.js";
 import { useEmailStore } from '@/store/email.js'
 import { playNewMailSound, prepareNewMailSound } from '@/utils/new-mail-sound.js'
@@ -49,7 +54,47 @@ const writerRef = ref({})
 const sidebarRef = ref(null)
 let navigationTrigger
 const isMobile = ref(window.innerWidth < 1025)
+const compactWidth = 60, minWidth = 192, maxWidth = 360
+const savedWidth = Number(localStorage.getItem('mail-sidebar-px'))
+const sidebarWidth = ref(savedWidth >= minWidth && savedWidth <= maxWidth ? savedWidth : 232)
+const collapseThreshold = (compactWidth + minWidth) / 2
+const dragWidth = ref(null)
+const railWidth = computed(() => dragWidth.value ?? (uiStore.asideShow ? sidebarWidth.value : compactWidth))
+if (!isMobile.value) uiStore.asideShow = localStorage.getItem('mail-sidebar-compact') !== 'true'
 let unreadTimer
+
+function resizeSidebar(width, keyboard) {
+  const next = Math.round(Math.min(maxWidth, Math.max(compactWidth, width)))
+  if (keyboard) {
+    uiStore.asideShow = next >= minWidth || next > railWidth.value
+    if (uiStore.asideShow) sidebarWidth.value = Math.max(minWidth, next)
+  } else {
+    dragWidth.value = next
+  }
+}
+
+function commitWidth() {
+  if (dragWidth.value !== null) {
+    uiStore.asideShow = dragWidth.value >= collapseThreshold
+    if (uiStore.asideShow) sidebarWidth.value = Math.max(minWidth, dragWidth.value)
+  }
+  dragWidth.value = null
+  saveWidth()
+}
+
+function onDragState(dragging) {
+  if (!dragging) dragWidth.value = null
+}
+
+function saveWidth() {
+  localStorage.setItem('mail-sidebar-px', String(sidebarWidth.value))
+  localStorage.setItem('mail-sidebar-compact', String(!uiStore.asideShow))
+}
+
+function toggleSidebar() {
+  uiStore.asideShow = !uiStore.asideShow
+  saveWidth()
+}
 
 function onSidebarKeydown(event) {
   if (!isMobile.value || !uiStore.asideShow) return
@@ -108,7 +153,8 @@ const handleResize = () => {
   const nextIsMobile = window.innerWidth < 1025
   if (isMobile.value !== nextIsMobile) {
     isMobile.value = nextIsMobile
-    uiStore.asideShow = !nextIsMobile
+    uiStore.asideShow = !nextIsMobile && localStorage.getItem('mail-sidebar-compact') !== 'true'
+    dragWidth.value = null
   }
 }
 
@@ -185,20 +231,22 @@ onBeforeUnmount(() => {
   .el-aside {
     position: relative;
     flex: none;
-    width: calc(var(--mail-sidebar-width) + var(--mail-sidebar-inset));
+    width: var(--rail-width);
+    padding: var(--mail-sidebar-inset) 0;
+    background: linear-gradient(156deg, color-mix(in srgb, var(--mac-surface) 58%, transparent), transparent 64%),
+      linear-gradient(25deg, color-mix(in srgb, var(--mac-accent) 8%, transparent), transparent 68%), var(--glass-sidebar);
+    -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
+    box-shadow: inset -1px 0 var(--mac-line-strong);
     overflow: visible;
     transform: none;
-    transition: width var(--mac-slide-duration) var(--mac-slide-ease);
+    transition: width 360ms cubic-bezier(.36,0,.22,1);
   }
 
-  .el-aside-hide {
-    width: calc(var(--mail-sidebar-compact-width) + var(--mail-sidebar-inset));
-  }
+  .resizing-sidebar .el-aside { transition: none; }
 }
 
 .layout {
-  --mail-sidebar-width: 232px;
-  --mail-sidebar-compact-width: 60px;
   --mail-sidebar-inset: 10px;
   --mail-shell-sidebar: var(--mac-sidebar);
   --mail-shell-rail: var(--mac-chrome);
@@ -218,8 +266,11 @@ onBeforeUnmount(() => {
   --mail-shell-gutter: 10px;
   --mail-shell-control: var(--mac-hit);
   --workspace-toolbar: var(--mac-pane-bar);
+  --workspace-padding: 16px;
+  --workspace-bar-start: color-mix(in srgb, var(--mac-surface) 52%, var(--mac-chrome));
+  --workspace-bar-fill: linear-gradient(to bottom, var(--workspace-bar-start), var(--mac-chrome));
   --mailbox-rail-width: 232px;
-  --mail-list-width: 352px;
+  --mail-list-width: clamp(300px, 38.2%, 448px);
   height: 100%;
   position: fixed;
   width: 100%;
@@ -240,6 +291,21 @@ onBeforeUnmount(() => {
 .el-main {
   padding: 0;
 }
+.el-main:has(.workspace-header) {
+  position: relative;
+  isolation: isolate;
+}
+.el-main:has(.workspace-header)::before {
+  content: '';
+  position: absolute;
+  inset: 8px var(--mail-shell-gutter) var(--mail-shell-gutter);
+  z-index: -1;
+  border-radius: var(--r-panel);
+  corner-shape: var(--mac-corner);
+  background: var(--mac-surface);
+  box-shadow: 0 0 0 1px var(--mac-line), 0 3px 12px rgb(0 0 0 / 4%);
+  pointer-events: none;
+}
 
 .el-header {
   --el-header-height: var(--mail-shell-header);
@@ -254,6 +320,8 @@ onBeforeUnmount(() => {
     --mail-shell-header: 66px;
     --mail-titlebar-center: 46px;
   }
+  .main-container:has(.workspace-header) { --mail-shell-header: 74px; }
+  .el-main:has(.workspace-header)::before { inset-block-start: 12px; }
 }
 
 /* 桌面端各页面自己滚动，外层不出现贴边的页面滚动条 */

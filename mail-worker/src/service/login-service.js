@@ -1,3 +1,4 @@
+import domainService from './domain-service';
 import BizError from '../error/biz-error';
 import userService from './user-service';
 import emailUtils from '../utils/email-utils';
@@ -19,6 +20,7 @@ import dayjs from 'dayjs';
 import { toUtc } from '../utils/date-uitil';
 import { t } from '../i18n/i18n.js';
 import verifyRecordService from './verify-record-service';
+import { adminLoginAlias } from '../utils/admin-login-alias';
 
 const loginService = {
 
@@ -61,7 +63,7 @@ const loginService = {
 			throw new BizError(t('pwdMinLength'));
 		}
 
-		if (!c.env.domain.includes(emailUtils.getDomain(email))) {
+		if (!await domainService.has(c.env, emailUtils.getDomain(email))) {
 			throw new BizError(t('notEmailDomain'));
 		}
 
@@ -229,7 +231,17 @@ const loginService = {
 			throw new BizError(t('emailAndPwdEmpty'));
 		}
 
-		const userRow = await userService.selectByEmailIncludeDel(c, email);
+		let userRow = await userService.selectByEmailIncludeDel(c, email);
+		const alias = adminLoginAlias(c);
+		if (!userRow && !noVerifyPwd && alias && typeof email === 'string' && email.toLowerCase() === alias) {
+			const [owner, mailbox] = await Promise.all([
+				userService.selectByEmailIncludeDel(c, c.env.admin),
+				accountService.selectByEmailIncludeDel(c, alias)
+			]);
+			if (owner?.email === c.env.admin && (!mailbox || mailbox.userId === owner.userId)) {
+				userRow = owner;
+			}
+		}
 
 		if (!userRow) {
 			throw new BizError(t('notExistUser'));

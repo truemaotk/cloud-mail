@@ -16,7 +16,7 @@
     </button>
 
     <el-scrollbar class="navigation-scroll">
-      <nav class="side-navigation" :class="{ 'nav-sorting': dragging }" :aria-label="$t('mailNavigation')"
+      <nav ref="navElement" class="side-navigation" :class="{ 'nav-sorting': dragging }" :aria-label="$t('mailNavigation')"
            @pointerdown="begin" @touchstart.passive="beginTouch" @contextmenu="preventHoldMenu"
            @click.capture="blockDragClick" @keydown="keyboardMove" @dragstart.prevent>
         <TransitionGroup name="nav-order" tag="div" class="mail-navigation-group">
@@ -37,13 +37,9 @@
             </a>
           </RouterLink>
         <section key="label-group" class="nav-group" :aria-label="$t('mailLabels')">
-          <button v-if="compact" class="nav-main label-nav-compact" type="button" :aria-label="$t('mailLabels')"
-                  :data-rail-label="$t('mailLabels')" :aria-current="activeLabelId ? 'page' : undefined" @click="openLabels()">
-            <NavigationIcon name="tag" />
-          </button>
-          <template v-else>
             <button class="nav-group-toggle" type="button" :class="{ 'has-current': activeLabelId }"
-                    :aria-expanded="labelsOpen" aria-controls="mail-nav-labels" @click="labelsOpen = !labelsOpen">
+                    :aria-label="compact ? $t('mailLabels') : undefined" :data-rail-label="compact ? $t('mailLabels') : undefined"
+                    :aria-expanded="labelsOpen" aria-controls="mail-nav-labels" @click="compact ? openLabels() : labelsOpen = !labelsOpen">
               <NavigationIcon name="tag" />
               <span class="nav-label">{{ $t('mailLabels') }}</span>
               <NavigationIcon class="nav-chevron" name="chevron" :size="15" />
@@ -52,7 +48,7 @@
               <div class="nav-disclosure-body">
                 <ul class="nav-children">
                   <li>
-                    <button class="nav-child" type="button" @click="openLabels()">
+                    <button class="nav-child" type="button" :data-rail-label="compact ? $t('mailManageLabels') : undefined" @click="openLabels()">
                       <NavigationIcon name="settings" />
                       <span class="nav-label">{{ $t('mailManageLabels') }}</span>
                     </button>
@@ -60,18 +56,18 @@
                   <li v-for="label in labelStore.messageLabels" :key="label.id" class="label-navigation-row">
                     <RouterLink :to="{ name: 'email', query: { label: label.id } }" custom v-slot="{ href, navigate }">
                       <a :href="href" class="nav-child label-nav-link" :style="{ '--tag-color': labelColors[label.color] }"
+                         :data-rail-label="compact ? label.name : undefined"
                          :aria-current="activeLabelId === label.id ? 'page' : undefined" @click="followLink($event, navigate)">
                         <NavigationIcon name="tag" />
                         <span class="nav-label">{{ label.name }}</span>
                       </a>
                     </RouterLink>
-                    <ToolbarButton class="label-nav-edit" icon="more" :label="$t('mailEditLabelNamed', { name: label.name })"
+                    <ToolbarButton v-if="!compact" class="label-nav-edit" icon="more" :label="$t('mailEditLabelNamed', { name: label.name })"
                                    @click="openLabels(label)" />
                   </li>
                 </ul>
               </div>
             </div>
-          </template>
         </section>
         </TransitionGroup>
         <TransitionGroup name="nav-order" tag="div" class="utility-navigation-group">
@@ -149,13 +145,14 @@ import { useSettingStore } from '@/store/setting.js'
 import { useAccountStore } from '@/store/account.js'
 import { labelColors, useLabelsStore } from '@/store/labels.js'
 import { userDraftStore } from '@/store/draft.js'
-import { mailFolders } from '@/utils/mail-workspace.js'
+import { adminMailFolder, mailFolders, workspaceFolders } from '@/utils/mail-workspace.js'
 import NavigationIcon from '@/components/navigation-icon/index.vue'
 import UnreadBadge from '@/components/unread-badge/index.vue'
 import ToolbarButton from '@/components/toolbar-button/index.vue'
 import AccountMenu from './AccountMenu.vue'
 import MailboxSwitcher from './MailboxSwitcher.vue'
 import { useNavigationOrder } from './use-navigation-order.js'
+import { useSelectionSlide } from './use-selection-slide.js'
 
 const props = defineProps({ compact: Boolean })
 
@@ -181,11 +178,7 @@ function openLabels(label) {
   else labelStore.manage('message')
 }
 const { ordered, begin, beginTouch, preventHoldMenu, blockDragClick, keyboardMove, itemClass, dragging } = useNavigationOrder(uiStore, userId)
-const mailEntries = [
-  ...mailFolders,
-  { name: 'all-email', label: 'allMail', icon: 'list', permission: 'all-email:query' },
-]
-const visibleMail = computed(() => ordered(mailEntries.filter(item => can(item.permission)), 'mail', item => item.name))
+const visibleMail = computed(() => ordered(mailFolders.filter(item => can(item.permission)), 'mail', item => item.name))
 const inboxUnread = computed(() => accountStore.currentAccount?.allReceive
   ? emailStore.unreadTotal : emailStore.unreadByAccount[accountStore.currentAccountId])
 
@@ -211,6 +204,7 @@ const entries = [
       { route: 'user', label: 'allUsers', icon: 'user', permission: 'user:query' },
       { route: 'role', label: 'permissions', icon: 'shield', permission: 'role:query' },
       { route: 'reg-key', label: 'inviteCode', icon: 'key', permission: 'reg-key:query' },
+      { ...adminMailFolder, route: adminMailFolder.name },
     ],
   },
   {
@@ -234,9 +228,11 @@ const navigation = computed(() => ordered(entries
     : entry)
   .filter(entry => entry.items ? entry.items.length > 0 : can(entry.permission)), 'utility', entry => entry.key))
 
-const mailboxMenus = { ...Object.fromEntries(mailFolders.map(item => [item.path, item.name])), 'all-mail': 'all-email' }
+const mailboxMenus = Object.fromEntries(workspaceFolders.map(item => [item.path, item.name]))
 const activeMenu = computed(() => route.meta.name === 'content' ? mailboxMenus[route.params.mailbox] : route.meta.name)
 const openGroups = reactive({ admin: false, settings: false })
+const navElement = ref(null)
+useSelectionSlide(navElement, [activeMenu, activeLabelId, labelsOpen, openGroups, dragging, () => props.compact])
 
 watch(activeMenu, (current) => {
   const group = entries.find(entry => entry.items?.some(item => item.route === current))
@@ -253,8 +249,7 @@ function followLink(event, navigate) {
 
 <style scoped>
 .sidebar {
-  --rail-trailing-width: 30px;
-  --rail-trailing-inset: 2px;
+  --rail-icon-column: 36px;
   position: relative;
   display: flex;
   flex-direction: column;
@@ -265,7 +260,27 @@ function followLink(event, navigate) {
   isolation: isolate;
   box-shadow: 0 2px 6px rgb(0 0 0 / 5%), 0 10px 28px rgb(0 0 0 / 9%);
 }
-.sidebar.is-compact { border-radius: 16px; }
+.sidebar :deep(.sidebar-identity) {
+  align-items: center;
+}
+.sidebar:not(.is-compact) :deep(.sidebar-identity),
+.sidebar:not(.is-compact) :is(.nav-main, .nav-group-toggle) {
+  grid-template-columns: var(--rail-icon-column) minmax(0, 1fr) var(--rail-icon-column);
+  gap: 4px;
+  padding-inline: 0;
+}
+.sidebar :deep(.identity-symbol) {
+  display: grid;
+  place-items: center;
+  justify-self: center;
+  width: 28px;
+  height: 28px;
+  color: var(--mac-accent-ink);
+}
+@media (min-width: 1025px) {
+  .sidebar { border-radius: 0; box-shadow: none; }
+  .sidebar::before { display: none; }
+}
 
 /* The material and its single inner edge share the parent's exact curve.
    A circular clip-path over a superellipse produces doubled, dirty corners.
@@ -330,10 +345,10 @@ function followLink(event, navigate) {
 .compose-bar {
   display: grid;
   align-items: center;
-  grid-template-columns: 36px minmax(0, 1fr);
+  grid-template-columns: var(--rail-icon-column) minmax(0, 1fr);
   justify-content: start;
   flex-shrink: 0;
-  gap: 0;
+  gap: 4px;
   height: 38px;
   margin: 0 12px 12px;
   padding: 0;
@@ -367,8 +382,29 @@ function followLink(event, navigate) {
 }
 
 .side-navigation {
+  position: relative;
+  isolation: isolate;
   padding: 0 12px 12px;
   user-select: none;
+}
+.side-navigation :is(.mail-navigation-group, .utility-navigation-group, .nav-children) { isolation: isolate; }
+.side-navigation [data-selection]::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: var(--selection-width);
+  height: var(--selection-height);
+  transform: translate(var(--selection-x), var(--selection-y));
+  z-index: -1;
+  pointer-events: none;
+  border-radius: var(--r-item);
+  corner-shape: var(--mac-corner);
+  background: var(--glass-light), var(--glass-tint-active);
+  box-shadow: var(--glass-rim);
+}
+.side-navigation [data-selection][data-glide]::after {
+  transition: transform 420ms cubic-bezier(.38,.04,.24,1);
 }
 
 .mail-navigation-group,
@@ -416,12 +452,6 @@ function followLink(event, navigate) {
 .nav-main:active, .nav-group-toggle:active, .nav-child:active { background: var(--mac-press); }
 .nav-group { min-width: 0; }
 
-.nav-main,
-.nav-group-toggle {
-  grid-template-columns: 18px minmax(0, 1fr) var(--rail-trailing-width);
-  padding-inline: 10px var(--rail-trailing-inset);
-}
-
 .nav-main > svg,
 .nav-group-toggle > svg:first-child,
 .nav-child > svg {
@@ -456,13 +486,6 @@ function followLink(event, navigate) {
 }
 
 /* 选中：灰底 + 文字加粗，图标转为主色 */
-.nav-main[aria-current='page'],
-.nav-child[aria-current='page'],
-.nav-group-toggle.has-current[aria-expanded='false'] {
-  background: var(--mac-selected);
-  color: var(--mac-text);
-}
-
 .nav-main[aria-current='page'] .nav-label,
 .nav-child[aria-current='page'] .nav-label,
 .nav-group-toggle.has-current .nav-label { font-weight: 600; }
@@ -605,21 +628,22 @@ function followLink(event, navigate) {
 @media (min-width: 1025px) {
   /* Keep the vertical rhythm fixed. Expanded controls retain their own
      hierarchy; horizontal indentation eases into the compact icon rail. */
-  .compose-bar {
+  .compose-bar, .is-compact .compose-bar {
     height: 36px;
-    width: min(calc((var(--mail-sidebar-width) - 24px) / 2), calc(100% - 24px));
+    width: clamp(36px, calc((100% - 24px) / 2), 150px);
+    transition: none;
     margin-block-end: 9px;
     padding: 0;
   }
   .compose-bar > svg { flex: 0 0 20px; width: 20px; height: 20px; }
   .compose-bar > span { overflow: hidden; text-overflow: ellipsis; transition: opacity var(--mac-dur-2) ease; }
   .is-compact .compose-bar > span { opacity: 0; }
-  .is-compact .compose-bar { align-self: auto; margin-inline: 12px; gap: 0; }
+  .is-compact .compose-bar { align-self: auto; margin-inline: 12px; }
   .nav-main, .nav-group-toggle, .nav-child { height: 36px; min-height: 36px; }
   :is(.nav-main, .nav-group-toggle, .nav-child),
   .is-compact :is(.nav-main, .nav-group-toggle, .nav-child) {
-    grid-template-columns: 18px minmax(0, 1fr) var(--rail-trailing-width);
-    padding-inline: 9px var(--rail-trailing-inset);
+    grid-template-columns: 18px minmax(0, 1fr) var(--rail-icon-column);
+    padding-inline: 9px 0;
     gap: 8px;
     justify-items: stretch;
   }

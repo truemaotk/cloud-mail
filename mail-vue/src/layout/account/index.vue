@@ -1,80 +1,88 @@
 <template>
   <div class="account-box" :class="{ 'account-compact': compact }">
     <div class="head-opt">
-      <h2>{{ $t('account') }}</h2>
-      <ToolbarButton v-if="!compact" v-perm="'account:add'" icon="add" :label="$t('addAccount')" @click="add" />
+      <h2>{{ $t(compact ? 'domainMailboxes' : 'account') }}</h2>
+      <ToolbarButton v-if="!compact && canAddMailbox" icon="add" :label="$t('addAccount')" @click="add()" />
       <ToolbarButton icon="refresh" :label="$t('refreshMailboxes')" :busy="refreshing" @click="refresh" />
     </div>
-    <el-scrollbar class="scrollbar" ref="scrollbarRef">
+    <el-scrollbar class="scrollbar" :max-height="compact ? 'min(480px, calc(100dvh - 224px))' : undefined"
+                  :always="compact">
       <div v-infinite-scroll="getAccountList" :infinite-scroll-distance="600" :infinite-scroll-immediate="false">
-        <el-card shadow="never" class="item" :class="itemBg(item.accountId)" v-for="item in accounts" :key="item.accountId"
-                 @click="selectAccount(item)">
-          <button class="account" type="button"
-                  :aria-pressed="accountStore.currentAccountId === item.accountId"
-                  :aria-label="isPinned(item) ? $t('pinnedMailbox', { email: item.email }) : undefined"
-                  @click.stop="selectAccount(item)">
-            <NavigationIcon v-if="compact" :name="mailboxIcon(item)" :size="15" />
-            <span class="account-address-line">
-              <span class="account-address" :title="item.email">{{ item.email }}</span>
-              <LabelChips :ids="labels.mailboxAssignments[item.accountId]" />
-            </span>
-            <UnreadBadge :count="emailStore.unreadByAccount[item.accountId]"
-                         :arrival="emailStore.newMail?.inboxes.includes(item.accountId) ? emailStore.newMail.id : undefined" />
+        <template v-for="[domain, mailboxes] in mailboxGroups" :key="domain">
+          <h3 v-if="compact && (mailboxGroups.size > 1 || !mailboxes.length)" class="mailbox-domain-heading">{{ domain }}</h3>
+          <button v-if="!mailboxes.length" type="button" class="domain-add" @click="add('@' + domain)">
+            <NavigationIcon name="add" :size="15" />{{ $t('addMailboxHere') }}
           </button>
-          <div class="account-actions">
-            <button
-              v-if="!compact"
-              type="button"
-              class="account-action account-receive"
-              :aria-pressed="!!item.allReceive"
-              :title="$t('receiveAllMail')"
-              :aria-label="$t('receiveAllMail')"
-              :disabled="changingReceive"
-              @click.stop="setAllReceive(item)"
-            >
-              <NavigationIcon name="list" />
+          <el-card shadow="never" class="item" :class="itemBg(item.accountId)" v-for="item in mailboxes" :key="item.accountId"
+                   @click="selectAccount(item)">
+            <button class="account" type="button"
+                    :data-mailbox-id="compact ? item.accountId : undefined"
+                    :aria-pressed="accountStore.currentAccountId === item.accountId"
+                    :aria-label="isPinned(item) ? $t('pinnedMailbox', { email: item.email }) : undefined"
+                    @click.stop="selectAccount(item)">
+              <NavigationIcon v-if="compact" :name="mailboxIcon(item)" :size="15" />
+              <span class="account-address-line">
+                <span class="account-address" :title="item.email">{{ item.email }}</span>
+                <LabelChips :ids="labels.mailboxAssignments[item.accountId]" />
+              </span>
+              <UnreadBadge :count="emailStore.unreadByAccount[item.accountId]"
+                           :arrival="emailStore.newMail?.inboxes.includes(item.accountId) ? emailStore.newMail.id : undefined" />
             </button>
-            <button v-if="!compact" type="button" class="account-action" :title="$t('copy')" :aria-label="$t('copy')" @click.stop="copyAccount(item.email)">
-              <NavigationIcon name="copy" />
-            </button>
-            <el-dropdown
-              v-if="!compact || pickerOpen"
-              trigger="click"
-              placement="bottom-end"
-              :append-to="compact ? '#sidebar-mailbox-picker' : undefined"
-              :show-arrow="false"
-              :offset="7"
-            >
-              <button type="button" class="account-action" :title="$t('mailboxSettings')" :aria-label="$t('mailboxSettings')" @click.stop>
-                <NavigationIcon :name="compact ? 'more' : 'settings'" />
+            <div class="account-actions">
+              <button
+                v-if="!compact"
+                type="button"
+                class="account-action account-receive"
+                :aria-pressed="!!item.allReceive"
+                :title="$t('receiveAllMail')"
+                :aria-label="$t('receiveAllMail')"
+                :disabled="changingReceive"
+                @click.stop="setAllReceive(item)"
+              >
+                <NavigationIcon name="list" />
               </button>
-              <template #dropdown>
-                <el-dropdown-menu>
-                  <el-dropdown-item v-if="compact" :disabled="changingReceive" @click="setAllReceive(item)">
-                    <NavigationIcon :name="item.allReceive ? 'mail-delivered' : 'list'" />{{ $t('receiveAllMail') }}
-                  </el-dropdown-item>
-                  <el-dropdown-item v-if="compact" @click="copyAccount(item.email)">
-                    <NavigationIcon name="copy" />{{ $t('copy') }}
-                  </el-dropdown-item>
-                  <el-dropdown-item v-if="hasPerm('email:send')" @click="openSetName(item)">
-                    <NavigationIcon name="compose" />{{ $t('rename') }}
-                  </el-dropdown-item>
-                  <el-dropdown-item @click="openLabels(item)">
-                    <NavigationIcon name="tag" />{{ $t('mailboxLabels') }}
-                  </el-dropdown-item>
-                  <el-dropdown-item v-if="item.accountId !== userStore.user.account.accountId"
-                                    :disabled="refreshing || loading || followLoading" @click="setAsTop(item)">
-                    <NavigationIcon name="pin" />{{ $t('pin') }}
-                  </el-dropdown-item>
-                  <el-dropdown-item v-if="item.accountId !== userStore.user.account.accountId && hasPerm('account:delete')"
-                                    @click="remove(item)">
-                    <NavigationIcon name="delete" />{{ $t('delete') }}
-                  </el-dropdown-item>
-                </el-dropdown-menu>
-              </template>
-            </el-dropdown>
-          </div>
-        </el-card>
+              <button v-if="!compact" type="button" class="account-action" :title="$t('copy')" :aria-label="$t('copy')" @click.stop="copyAccount(item.email)">
+                <NavigationIcon name="copy" />
+              </button>
+              <el-dropdown
+                v-if="!compact || pickerOpen"
+                trigger="click"
+                placement="bottom-end"
+                :append-to="compact ? '#sidebar-mailbox-picker' : undefined"
+                :show-arrow="false"
+                :offset="7"
+              >
+                <button type="button" class="account-action" :title="$t('mailboxSettings')" :aria-label="$t('mailboxSettings')" @click.stop>
+                  <NavigationIcon :name="compact ? 'more' : 'settings'" />
+                </button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item v-if="compact" :disabled="changingReceive" @click="setAllReceive(item)">
+                      <NavigationIcon :name="item.allReceive ? 'mail-delivered' : 'list'" />{{ $t('receiveAllMail') }}
+                    </el-dropdown-item>
+                    <el-dropdown-item v-if="compact" @click="copyAccount(item.email)">
+                      <NavigationIcon name="copy" />{{ $t('copy') }}
+                    </el-dropdown-item>
+                    <el-dropdown-item v-if="hasPerm('email:send')" @click="openSetName(item)">
+                      <NavigationIcon name="compose" />{{ $t('rename') }}
+                    </el-dropdown-item>
+                    <el-dropdown-item @click="openLabels(item)">
+                      <NavigationIcon name="tag" />{{ $t('mailboxLabels') }}
+                    </el-dropdown-item>
+                    <el-dropdown-item v-if="item.accountId !== userStore.user.account.accountId"
+                                      :disabled="refreshing || loading || followLoading" @click="setAsTop(item)">
+                      <NavigationIcon name="pin" />{{ $t('pin') }}
+                    </el-dropdown-item>
+                    <el-dropdown-item v-if="item.accountId !== userStore.user.account.accountId && hasPerm('account:delete')"
+                                      @click="remove(item)">
+                      <NavigationIcon name="delete" />{{ $t('delete') }}
+                    </el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
+            </div>
+          </el-card>
+        </template>
 
         <!-- Initial Loading Skeleton -->
         <template v-if="loading">
@@ -104,7 +112,7 @@
           </el-skeleton>
         </template>
 
-        <div class="empty" v-if="noLoading && accounts.length === 0">
+        <div class="empty" v-if="noLoading && !mailboxGroups.size">
           <el-empty :image-size="52" :description="$t('noMailboxes')">
             <template #image>
               <span class="mail-empty-icon"><NavigationIcon name="mailbox" :size="25" /></span>
@@ -114,14 +122,15 @@
       </div>
 
     </el-scrollbar>
-    <div v-if="compact && hasPerm('account:add')" class="mailbox-picker-footer">
-      <button type="button" @click="add">
+    <div v-if="compact && canAddMailbox" class="mailbox-picker-footer">
+      <button type="button" @click="add()">
         <NavigationIcon name="add" :size="16" />
         {{ $t('addAccount') }}
       </button>
     </div>
     <el-dialog close-icon="MailCloseIcon" v-model="showAdd" class="mailbox-add-dialog" :title="$t('addAccount')"
-               width="min(400px, calc(100vw - 32px))" align-center append-to-body @opened="addRef?.focus()">
+               width="min(400px, calc(100vw - 32px))" align-center append-to-body
+               @opened="addRef?.focus()" @closed="revealAddedMailbox">
       <div class="container">
         <label class="mailbox-add-label" for="new-mailbox-address">{{ $t('emailAccount') }}</label>
         <el-input
@@ -207,8 +216,8 @@ import {AccountAllReceiveEnum} from "@/enums/account-enum.js";
 import {reloadTurnstileScript} from "@/utils/turnstile-script.js";
 
 const {t} = useI18n();
-defineProps({ compact: Boolean, pickerOpen: Boolean })
-const emit = defineEmits(['select', 'dialog-open'])
+const props = defineProps({ compact: Boolean, pickerOpen: Boolean })
+const emit = defineEmits(['select', 'dialog-open', 'domain-count', 'mailbox-added'])
 const userStore = useUserStore();
 const accountStore = useAccountStore();
 const settingStore = useSettingStore();
@@ -217,7 +226,12 @@ const labels = useLabelsStore()
 const uiStore = useUiStore()
 const showAdd = ref(false)
 const addLoading = ref(false);
-const domainList = computed(() => settingStore.domainList)
+const domainList = computed(() => {
+  const allowed = String(userStore.user?.role?.availDomain || '').toLowerCase().split(',').filter(Boolean)
+  return allowed.length ? settingStore.domainList.filter(suffix => allowed.includes(suffix.slice(1).toLowerCase())) : settingStore.domainList
+})
+const canAddMailbox = computed(() => hasPerm('account:add') && settingStore.settings.manyEmail === 0 &&
+  settingStore.settings.addEmail === 0 && domainList.value.length > 0)
 // 域名后缀按长度分配宽度（最多 60%），前缀输入框拿剩余宽度
 const domainWidth = computed(() => {
   const longest = Math.max(0, ...domainList.value.map(domain => String(domain).length + 1))
@@ -225,8 +239,26 @@ const domainWidth = computed(() => {
   return domainList.value.length > 1 ? `calc(${longest} * .6em + 40px)` : 'auto'
 })
 const accounts = reactive([])
+const mailboxGroups = computed(() => {
+  const groups = new Map()
+  for (const account of accounts) {
+    const domain = props.compact ? account.email.slice(account.email.lastIndexOf('@') + 1).toLowerCase() : ''
+    if (!groups.has(domain)) groups.set(domain, [])
+    groups.get(domain).push(account)
+  }
+  if (props.compact && canAddMailbox.value && noLoading.value) {
+    for (const suffix of domainList.value) {
+      const domain = suffix.slice(1).toLowerCase()
+      if (!groups.has(domain)) groups.set(domain, [])
+    }
+  }
+  return groups
+})
 accountStore.mailboxes = accounts
 const noLoading = ref(false)
+watch(() => noLoading.value ? mailboxGroups.value.size : 0, count => {
+  if (props.compact) emit('domain-count', count)
+}, { immediate: true })
 const loading = ref(false)
 const refreshing = ref(false)
 const changingReceive = ref(false)
@@ -236,7 +268,9 @@ const setNameShow = ref(false)
 const setNameLoading = ref(false)
 const accountName = ref(null)
 const addRef = ref({})
-const scrollbarRef = ref({})
+let lastAddedMailboxId
+let revealMailboxOnClose = false
+let lastListedAccount
 let account = null
 let turnstileId = null
 const botJsError = ref(false)
@@ -357,10 +391,11 @@ function setName() {
 }
 
 function openSetName(accountItem) {
-  emit('dialog-open')
-  accountName.value = accountItem.name
-  account = accountItem
-  setNameShow.value = true
+  openDialog(() => {
+    accountName.value = accountItem.name
+    account = accountItem
+    setNameShow.value = true
+  })
 }
 
 function setAllReceive(account) {
@@ -387,9 +422,10 @@ function setAllReceive(account) {
 
 
 function openLabels(item) {
-  emit('dialog-open')
-  if (window.innerWidth < 1025) uiStore.asideShow = false
-  labels.assign('mailbox', [{ id: item.accountId, labelIds: labels.mailboxAssignments[item.accountId] ?? [] }])
+  openDialog(() => {
+    if (window.innerWidth < 1025) uiStore.asideShow = false
+    labels.assign('mailbox', [{ id: item.accountId, labelIds: labels.mailboxAssignments[item.accountId] ?? [] }])
+  })
 }
 
 function itemBg(accountId) {
@@ -439,6 +475,7 @@ async function refresh() {
       sleep(300),
     ])
     accounts.splice(0, accounts.length, ...list)
+    lastListedAccount = list.at(-1)
     noLoading.value = list.length < queryParams.size
     const selected = list.find(item => item.accountId === accountStore.currentAccountId)
     if (selected) changeAccount(selected)
@@ -459,9 +496,20 @@ function selectAccount(account) {
   emit('select')
 }
 
-function add() {
-  emit('dialog-open')
-  showAdd.value = true
+function add(suffix) {
+  if (suffix) addForm.suffix = suffix
+  openDialog(() => { showAdd.value = true })
+}
+
+function revealAddedMailbox() {
+  if (!revealMailboxOnClose) return
+  revealMailboxOnClose = false
+  emit('mailbox-added', lastAddedMailboxId)
+}
+
+function openDialog(show) {
+  if (props.compact && props.pickerOpen) emit('dialog-open', show)
+  else show()
 }
 
 function setAsTop(account) {
@@ -506,8 +554,8 @@ function getAccountList() {
 
   let start = Date.now();
 
-  const accountId = accounts.length > 0 ? accounts.at(-1).accountId : 0;
-  const lastSort = accounts.length > 0 ? accounts.at(-1).sort : null;
+  const accountId = lastListedAccount?.accountId ?? 0;
+  const lastSort = lastListedAccount?.sort ?? null;
 
   accountList(accountId, queryParams.size, lastSort).then(async list => {
 
@@ -523,7 +571,16 @@ function getAccountList() {
     const selected = list.find(item => item.accountId === accountStore.currentAccountId)
     if (selected) changeAccount(selected)
 
-    accounts.push(...list)
+    if (list.length) lastListedAccount = list.at(-1)
+    const focused = document.activeElement
+    const keepAddedMailboxVisible = props.pickerOpen && focused?.dataset.mailboxId === String(lastAddedMailboxId)
+    const knownIds = new Set(accounts.map(item => item.accountId))
+    accounts.push(...list.filter(item => !knownIds.has(item.accountId)))
+    accounts.sort((a, b) => b.sort - a.sort || a.accountId - b.accountId)
+    if (keepAddedMailboxVisible) {
+      await nextTick()
+      if (document.activeElement === focused) focused.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    }
 
     loading.value = false
     followLoading.value = false
@@ -600,7 +657,11 @@ function submit() {
   accountAdd(address, verifyToken).then(account => {
     addLoading.value = false
     addForm.email = ''
-    accounts.push(account)
+    if (!accounts.some(item => item.accountId === account.accountId)) accounts.push(account)
+    if (props.compact) {
+      lastAddedMailboxId = account.accountId
+      revealMailboxOnClose = true
+    }
     verifyToken = ''
     settingStore.settings.addVerifyOpen = account.addVerifyOpen
     ElMessage({
@@ -809,9 +870,38 @@ path[fill="#ffdda1"] {
     color: var(--mail-shell-muted);
   }
 
+  .mailbox-domain-heading {
+    margin: 0;
+    padding: 8px 8px 3px;
+    overflow-wrap: anywhere;
+    font-size: var(--mac-fs-caption);
+    line-height: var(--mac-lh-caption);
+    font-weight: 600;
+    color: var(--mail-shell-muted);
+  }
+
+  .domain-add {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 32px;
+    padding-inline: 8px;
+    border-radius: var(--mail-radius-control);
+    color: var(--mac-text-2);
+    cursor: pointer;
+    font-size: 12px;
+  }
+  .domain-add:hover { background: var(--mac-hover); }
+  .domain-add:focus-visible { outline: 2px solid var(--mac-focus); outline-offset: -2px; }
+
   .scrollbar {
-    max-height: min(235px, 42dvh);
     height: auto;
+
+    :deep(.el-scrollbar__wrap) {
+      overscroll-behavior-y: contain;
+      padding-inline-end: 7px;
+    }
   }
 
   .item {

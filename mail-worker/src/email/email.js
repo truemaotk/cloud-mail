@@ -1,3 +1,4 @@
+import domainService from '../service/domain-service';
 import PostalMime from 'postal-mime';
 import emailService from '../service/email-service';
 import accountService from '../service/account-service';
@@ -13,8 +14,9 @@ import telegramService from '../service/telegram-service';
 import aiService from '../service/ai-service';
 import webhookService from '../service/webhook-service';
 import chatBotService from '../service/chat-bot-service';
+import { storeRelayedMail } from '../relay/inbox';
 
-export async function email(message, env, ctx) {
+export async function email(message, env, ctx, relay) {
 
 	try {
 
@@ -39,21 +41,15 @@ export async function email(message, env, ctx) {
 			aiCodeFilter
 		} = await settingService.query({ env });
 
-		if (receive === settingConst.receive.CLOSE) {
+		const destinationDomain = message.to.split('@').pop().toLowerCase();
+        const domain = (await domainService.domains(env)).find(d => d.name === destinationDomain);
+        if (!domain || !domain.receive_enabled) { message.setReject('Receiving is disabled for this domain.'); return; }
+        if (receive === settingConst.receive.CLOSE) {
 			message.setReject('Service suspended');
 			return;
 		}
 
-		const reader = message.raw.getReader();
-		let content = '';
-
-		while (true) {
-			const { done, value } = await reader.read();
-			if (done) break;
-			content += new TextDecoder().decode(value);
-		}
-
-		const email = await PostalMime.parse(content);
+		const email = await PostalMime.parse(message.raw);
 
 
 		const blockFlag = checkBlock(blackSubject, blackContent, blackFrom, email);
@@ -70,6 +66,10 @@ export async function email(message, env, ctx) {
 			if (baseEmail && baseEmail !== message.to) {
 				account = await accountService.selectByEmailIncludeDel({ env: env }, baseEmail);
 			}
+		}
+
+		if (!account) {
+			account = await accountService.catchAllMailbox({ env }, message.to, noRecipient);
 		}
 
 		if (!account && noRecipient === settingConst.noRecipient.CLOSE) {
@@ -92,7 +92,7 @@ export async function email(message, env, ctx) {
 				return;
 			}
 
-			if(roleService.isBanEmail(banEmail, email.from.address)) {
+			if(roleService.isBanEmail(banEmail, email.from?.address || '')) {
 				message.setReject('The recipient is disabled from receiving emails.');
 				return;
 			}
@@ -143,36 +143,30 @@ export async function email(message, env, ctx) {
 			}
 		}
 
-		let emailRow = await emailService.receive({ env }, params, cidAttachments, r2Domain);
-
-		attachments.forEach(attachment => {
-			attachment.emailId = emailRow.emailId;
-			attachment.userId = emailRow.userId;
-			attachment.accountId = emailRow.accountId;
-		});
-
-		try {
-			if (attachments.length > 0) {
-				await attService.addAtt({ env }, attachments);
+		const receiveStatus = account ? emailConst.status.RECEIVE : emailConst.status.NOONE;
+		const notify = ruleType !== settingConst.ruleType.RULE || ruleEmail.split(',').includes(message.to);
+		let emailRow;
+		if (relay) {
+			params.content = emailService.imgReplace(params.content, cidAttachments, r2Domain);
+			emailRow = await storeRelayedMail(env, relay, { ...params, status: receiveStatus, isDel: isDel.NORMAL }, attachments, notify);
+			if (!emailRow || !notify) return;
+			ctx.waitUntil(chatBotService.deliverDue(env.db, 4).catch(() => console.error('Chat bot delivery queue failed')));
+		} else {
+			emailRow = await emailService.receive({ env }, params, cidAttachments, r2Domain);
+			attachments.forEach(attachment => {
+				attachment.emailId = emailRow.emailId;
+				attachment.userId = emailRow.userId;
+				attachment.accountId = emailRow.accountId;
+			});
+			try {
+				if (attachments.length) await attService.addAtt({ env }, attachments);
+			} catch (error) {
+				console.error(error);
 			}
-		} catch (e) {
-			console.error(e);
+			emailRow = await emailService.completeReceive({ env }, receiveStatus, emailRow.emailId);
+			if (!notify) return;
+			await chatBotService.forward(env, ctx, [emailRow]);
 		}
-
-		emailRow = await emailService.completeReceive({ env }, account ? emailConst.status.RECEIVE : emailConst.status.NOONE, emailRow.emailId);
-
-
-		if (ruleType === settingConst.ruleType.RULE) {
-
-			const emails = ruleEmail.split(',');
-
-			if (!emails.includes(message.to)) {
-				return;
-			}
-
-		}
-
-		await chatBotService.forward(env, ctx, [emailRow]);
 
 		//转发到TG
 		if (tgBotStatus === settingConst.tgBotStatus.OPEN && tgChatId) {
@@ -180,7 +174,7 @@ export async function email(message, env, ctx) {
 		}
 
 		//转发到其他邮箱
-		if (forwardStatus === settingConst.forwardStatus.OPEN && forwardEmail) {
+		if (typeof message.forward === 'function' && forwardStatus === settingConst.forwardStatus.OPEN && forwardEmail) {
 
 			const emails = forwardEmail.split(',');
 
@@ -226,7 +220,7 @@ function checkBlock(blackSubjectStr, blackContentStr, blackFromStr, email) {
 	}
 
 	for (const blackFrom of blackFromList) {
-		if (email.from.address === blackFrom || emailUtils.getDomain(email.from.address) === blackFrom) {
+		if (email.from?.address === blackFrom || emailUtils.getDomain(email.from?.address) === blackFrom) {
 			return true
 		}
 	}

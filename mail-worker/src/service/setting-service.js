@@ -1,3 +1,5 @@
+import domainService from './domain-service';
+import { adminLoginAlias } from '../utils/admin-login-alias';
 import KvConst from '../const/kv-const';
 import setting from '../entity/setting';
 import orm from '../entity/orm';
@@ -33,22 +35,7 @@ const settingService = {
 			throw new BizError('数据库未初始化 Database not initialized.');
 		}
 
-		let domainList = c.env.domain;
-
-		if (typeof domainList === 'string') {
-			try {
-				domainList = JSON.parse(domainList)
-			} catch (error) {
-				throw new BizError(t('notJsonDomain'));
-			}
-		}
-
-		if (!c.env.domain) {
-			throw new BizError(t('noDomainVariable'));
-		}
-
-		domainList = domainList.map(item => '@' + item);
-		setting.domainList = domainList;
+		setting.domainList = (await domainService.domains(c.env)).map(item => '@' + item.name);
 
 		let projectLink = c.env.project_link;
 		if (typeof projectLink === 'string' && projectLink === 'false') {
@@ -193,6 +180,9 @@ const settingService = {
 
 		const settingRow = await this.get(c, true);
 		const token = await userContext.getToken(c);
+		const domainList = settingRow.loginDomain === 1 && !token ? [] : settingRow.domainList;
+		const alias = adminLoginAlias(c);
+		const loginSuffix = alias.slice(alias.indexOf('@'));
 
 		return {
 			register: settingRow.register,
@@ -207,7 +197,10 @@ const settingService = {
 			siteKey: settingRow.siteKey,
 			background: settingRow.background,
 			loginOpacity: settingRow.loginOpacity,
-			domainList: settingRow.loginDomain === 1 && !token ? [] : settingRow.domainList,
+			domainList,
+			...(loginSuffix && settingRow.loginDomain !== 1
+				? { loginDomainList: [loginSuffix, ...domainList.filter(suffix => suffix !== loginSuffix)] }
+				: {}),
 			regKey: settingRow.regKey,
 			regVerifyOpen: settingRow.regVerifyOpen,
 			addVerifyOpen: settingRow.addVerifyOpen,

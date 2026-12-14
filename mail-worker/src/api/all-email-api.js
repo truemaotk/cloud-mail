@@ -2,6 +2,7 @@ import app from '../hono/hono';
 import emailService from '../service/email-service';
 import mailWorkspaceService from '../service/mail-workspace-service';
 import result from '../model/result';
+import { attachReceipt } from '../entity/resend-receipt';
 
 app.get('/allEmail/list', async (c) => {
 	const data = await emailService.allList(c, c.req.query());
@@ -13,6 +14,7 @@ app.get('/allEmail/detail', async (c) => {
 	if (email) {
 		const personal = await mailWorkspaceService.personalActions(c, email, c.get('user').userId);
 		if (personal) {
+			await attachReceipt(c.env.db, email);
 			email.personalFolder = personal.folder;
 			email.isStar = personal.isStar;
 		}

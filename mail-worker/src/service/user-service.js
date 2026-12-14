@@ -1,3 +1,4 @@
+import domainService from './domain-service';
 import BizError from '../error/biz-error';
 import accountService from './account-service';
 import orm from '../entity/orm';
@@ -337,7 +338,7 @@ const userService = {
 
 		let { email, type, password } = params;
 
-		if (!c.env.domain.includes(emailUtils.getDomain(email))) {
+		if (!await domainService.has(c.env, emailUtils.getDomain(email))) {
 			throw new BizError(t('notEmailDomain'));
 		}
 

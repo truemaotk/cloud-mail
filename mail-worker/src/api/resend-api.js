@@ -1,10 +1,9 @@
-import resendService from '../service/resend-service';
+import { handleResendWebhook } from '../service/resend-service';
 import app from '../hono/hono';
-app.post('/webhooks',async (c) => {
-	try {
-		await resendService.webhooks(c, await c.req.json());
-		return c.text('success', 200)
-	} catch (e) {
-		return  c.text(e.message, 500)
+app.post('/webhooks', async c => {
+	try { return await handleResendWebhook(c); }
+	catch (error) {
+		console.error('Could not process Resend webhook', error.name);
+		return c.text('Webhook temporarily unavailable', 503);
 	}
-})
+});

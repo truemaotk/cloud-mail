@@ -7,6 +7,7 @@
       :class="{ 'email-input': !fullAddress && domains.length }"
       :placeholder="!fullAddress && domains.length ? $t('loginEmailPrefix') : $t('emailAccount')"
       :inputmode="!fullAddress && domains.length ? 'text' : 'email'"
+      :aria-describedby="!fullAddress && domains.length === 1 ? id + '-domain' : undefined"
       autocomplete="username"
       autocapitalize="none"
       :spellcheck="false"
@@ -22,7 +23,7 @@
         >
           <el-option v-for="domain in domains" :key="domain" :label="domain" :value="domain" />
         </el-select>
-        <span v-else class="login-domain-text" :title="suffix">{{ suffix }}</span>
+        <span v-else :id="id + '-domain'" class="login-domain-text" :data-tooltip="suffix" data-tooltip-overflow>{{ suffix }}</span>
       </template>
     </el-input>
   </div>
@@ -39,10 +40,9 @@ const props = defineProps({
 
 const email = defineModel({ type: String, required: true })
 const suffix = defineModel('suffix', { type: String, required: true })
-// 后缀宽度按最长域名的字符数计算（下拉多留箭头位置），前缀自动拿剩余宽度
+// Reserve the disclosure arrow only when the domain can be changed.
 const domainWidth = computed(() => {
-  const longest = Math.max(0, ...props.domains.map(domain => String(domain).length + 1))
-  // 单个域名时后缀按文字实际宽度收紧（auto），多个域名的下拉按最长域名留宽
-  return props.domains.length > 1 ? `calc(${longest} * .6em + 40px)` : 'auto'
+  const longest = Math.max(0, ...props.domains.map(domain => domain.length))
+  return `calc(${longest}ch + ${props.domains.length > 1 ? 44 : 22}px)`
 })
 </script>

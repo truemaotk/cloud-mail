@@ -5,6 +5,7 @@ import { emailUnreadCounts } from '@/request/email.js'
 import { useUserStore } from '@/store/user.js'
 
 let unreadRequestVersion = 0
+const defaultMailSearch = () => ({ text: '', type: 'subject', startDate: '', endDate: '' })
 
 export const useEmailStore = defineStore('email', {
     state: () => ({
@@ -30,12 +31,8 @@ export const useEmailStore = defineStore('email', {
         sendScroll: null,
         detailMap: {},
         adminSearch: { text: '', type: 'name' },
-        searchParams: {
-            text: '',
-            type: 'subject',
-            startDate: '',
-            endDate: '',
-        },
+        searchParams: defaultMailSearch(),
+        allMailSearch: defaultMailSearch(),
     }),
     persist: {
         pick: ['contentData'],
@@ -82,6 +79,9 @@ export const useEmailStore = defineStore('email', {
         setAdminSearch(params) {
             this.adminSearch = { text: params.text, type: params.type }
         },
+        setAllMailSearch(params) {
+            this.allMailSearch = { ...this.allMailSearch, ...params }
+        },
         fetchList(request) {
             return request(0).then(data => {
                 request(1).then(fullData => {
@@ -114,7 +114,7 @@ export const useEmailStore = defineStore('email', {
             }
         },
         openMessage(email, mailbox, full = false) {
-            const administrative = mailbox === 'all-mail'
+            const administrative = mailbox === 'admin-mail'
             const personal = administrative ? Boolean(email.personalFolder) : mailbox !== 'trash'
             this.contentData = {
                 email: full ? { ...email, content: sanitizeEmailHtml(email.content || '') } : this.toContentEmail(email),
@@ -123,7 +123,7 @@ export const useEmailStore = defineStore('email', {
                 delType: administrative ? 'physics' : 'logic',
                 showStar: personal,
                 showReply: personal,
-                showUnread: mailbox === 'inbox',
+                showUnread: mailbox === 'inbox' || mailbox === 'all-mail',
             }
         },
         toContentEmail(email) {

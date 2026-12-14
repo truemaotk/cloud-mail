@@ -10,27 +10,20 @@ import { v4 as uuidv4 } from 'uuid';
 import domainUtils from '../utils/domain-uitls';
 import settingService from "./setting-service";
 
+export async function putAttachmentObjects(c, attachments) {
+	for (const attachment of attachments) {
+		const disposition = attachment.contentId ? 'inline' : 'attachment';
+		await r2Service.putObj(c, attachment.key, attachment.content, {
+			contentType: attachment.mimeType,
+			contentDisposition: disposition + ';filename=' + attachment.filename,
+			...(attachment.contentId ? { cacheControl: 'max-age=259200' } : {}),
+		});
+	}
+}
+
 const attService = {
-
 	async addAtt(c, attachments) {
-
-		for (let attachment of attachments) {
-
-			let metadate = {
-				contentType: attachment.mimeType,
-			}
-
-			if (!attachment.contentId) {
-				metadate.contentDisposition = `attachment;filename=${attachment.filename}`
-			} else {
-				metadate.contentDisposition = `inline;filename=${attachment.filename}`
-				metadate.cacheControl = `max-age=259200`
-			}
-
-			await r2Service.putObj(c, attachment.key, attachment.content, metadate);
-
-		}
-
+		await putAttachmentObjects(c, attachments);
 		await orm(c).insert(att).values(attachments).run();
 	},
 

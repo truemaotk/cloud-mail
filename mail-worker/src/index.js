@@ -7,10 +7,13 @@ import r2Service from './service/r2-service';
 import oauthService from './service/oauth-service';
 import analysisService from './service/analysis-service';
 import chatBotService from './service/chat-bot-service';
+import { receiveRelay } from './relay/receive';
+import { relayPath } from './relay/protocol';
 export default {
 	 async fetch(req, env, ctx) {
 
 		const url = new URL(req.url)
+		if (url.pathname === relayPath) return receiveRelay(req, env, ctx);
 
 		if (url.pathname.startsWith('/api/')) {
 			url.pathname = url.pathname.replace('/api', '')
@@ -31,7 +34,10 @@ export default {
 
 		return env.assets.fetch(req);
 	},
-	email: email,
+	// Cloudflare's email entrypoint takes three arguments. Relay metadata stays internal.
+	email(message, env, ctx) {
+		return email(message, env, ctx);
+	},
 	async scheduled(c, env, ctx) {
 		if (c.cron === '* * * * *') {
 			await chatBotService.deliverDue(env.db);

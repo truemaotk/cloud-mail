@@ -2,6 +2,7 @@
   <div class="settings-container">
     <el-skeleton v-if="firstLoading" class="page-skeleton" :rows="6" animated />
     <SettingsWorkspace v-else :sections="systemSections" v-slot="{ section }">
+      <DomainSettings v-if="section === 'domains'" />
       <!-- Basic Settings Card -->
       <section v-show="section === 'general'" class="settings-card">
         <h3 class="card-title">{{ $t('websiteSetting') }}</h3>
@@ -191,14 +192,9 @@
             </div>
           </div>
           <div class="setting-item">
-            <div><span>{{ setting.hasCfEmail ? $t('cloudflareEmailSending') : $t('resendToken') }}</span></div>
-            <div v-if="setting.hasCfEmail">
-              <span>{{ $t('enabled') }}</span>
-            </div>
-            <div v-else>
-              <ConfigStatus :configured="resendList.length > 0" />
-              <el-button class="opt-button" @click="openResendList" size="small">{{ $t('manage') }}</el-button>
-              <el-button class="opt-button" @click="openResendForm" size="small">{{ $t('add') }}</el-button>
+            <div><span>{{ $t('settingsDomains') }}</span></div>
+            <div>
+              <el-button class="opt-button" size="small" @click="$router.push({ query: { section: 'domains' } })">{{ $t('manage') }}</el-button>
             </div>
           </div>
           <div class="setting-item">
@@ -448,16 +444,16 @@
           class="cut-dialog"
           @closed="closedSetBackground"
       >
-        <template #header>
-          <span style="font-size: 18px">
-            {{ $t('backgroundTitle') }}
+        <template #header="{ titleId, titleClass }">
+          <div class="settings-dialog-heading">
+            <span :id="titleId" :class="titleClass">{{ $t('backgroundTitle') }}</span>
             <el-tooltip :show-after="0" :hide-after="0">
               <template #content>
                 <span>{{ $t('backgroundWarning') }}</span>
               </template>
-              <NavigationIcon name="info" class="title-icon  warning" />
+              <NavigationIcon name="info" class="warning" />
             </el-tooltip>
-          </span>
+          </div>
         </template>
         <el-input :placeholder="$t('backgroundUrlDesc')" v-model="backgroundUrl" v-if="!localUpShow"
                   class="background-url" @keyup.enter="saveBackground"/>
@@ -483,9 +479,9 @@
           v-model="tgSettingShow"
           class="forward-dialog"
       >
-        <template #header>
-          <div class="forward-head">
-            <span class="forward-set-title">{{ $t('tgBot') }}</span>
+        <template #header="{ titleId, titleClass }">
+          <div class="settings-dialog-heading">
+            <span :id="titleId" :class="titleClass">{{ $t('tgBot') }}</span>
             <el-tooltip :show-after="0" :hide-after="0" effect="dark" :content="$t('tgBotDesc')">
               <NavigationIcon name="info" class="warning" />
             </el-tooltip>
@@ -545,9 +541,9 @@
           v-model="thirdEmailShow"
           class="forward-dialog"
       >
-        <template #header>
-          <div class="forward-head">
-            <span class="forward-set-title">{{ $t('otherEmail') }}</span>
+        <template #header="{ titleId, titleClass }">
+          <div class="settings-dialog-heading">
+            <span :id="titleId" :class="titleClass">{{ $t('otherEmail') }}</span>
             <el-tooltip :show-after="0" :hide-after="0" effect="dark" :content="$t('otherEmailDesc')">
               <NavigationIcon name="info" class="warning" />
             </el-tooltip>
@@ -572,9 +568,9 @@
           class="forward-dialog"
           @closed="webhookFormatShow = false"
       >
-        <template #header>
-          <div class="forward-head">
-            <span class="forward-set-title">{{ $t('webhook') }}</span>
+        <template #header="{ titleId, titleClass }">
+          <div class="settings-dialog-heading">
+            <span :id="titleId" :class="titleClass">{{ $t('webhook') }}</span>
             <el-tooltip :show-after="0" :hide-after="0" effect="dark" :content="$t('webhookDesc')">
               <NavigationIcon name="info" class="warning" />
             </el-tooltip>
@@ -615,9 +611,9 @@ Authorization: &lt;secret&gt;</pre>
           v-model="forwardRulesShow"
           class="forward-dialog"
       >
-        <template #header>
-          <div class="forward-head">
-            <span class="forward-set-title">{{ $t('forwardingRules') }}</span>
+        <template #header="{ titleId, titleClass }">
+          <div class="settings-dialog-heading">
+            <span :id="titleId" :class="titleClass">{{ $t('forwardingRules') }}</span>
             <el-tooltip :show-after="0" :hide-after="0" effect="dark" :content="$t('forwardingRulesDesc')">
               <NavigationIcon name="info" class="warning" />
             </el-tooltip>
@@ -780,9 +776,9 @@ Authorization: &lt;secret&gt;</pre>
         <el-button type="primary" style="width: 100%;" :loading="settingLoading" @click="saveEmailPrefix">{{ $t('save') }}</el-button>
       </el-dialog>
       <el-dialog close-icon="MailCloseIcon" v-model="blackFormShow" class="forward-dialog" @closed="resetBlackList">
-        <template #header>
-          <div class="forward-head">
-            <span class="forward-set-title">{{ $t('blackList') }}</span>
+        <template #header="{ titleId, titleClass }">
+          <div class="settings-dialog-heading">
+            <span :id="titleId" :class="titleClass">{{ $t('blackList') }}</span>
             <el-tooltip :show-after="0" :hide-after="0" effect="dark" :content="$t('blackListDesc')">
               <NavigationIcon name="info" class="warning" />
             </el-tooltip>
@@ -818,9 +814,9 @@ Authorization: &lt;secret&gt;</pre>
         <el-button type="primary" style="width: 100%;" :loading="settingLoading" @click="saveAutoClean">{{ $t('save') }}</el-button>
       </el-dialog>
       <el-dialog close-icon="MailCloseIcon" v-model="aiCodeFilterShow" class="forward-dialog" @closed="resetAiCodeFilter">
-        <template #header>
-          <div class="forward-head">
-            <span class="forward-set-title">{{ $t('codeRecognitionRules') }}</span>
+        <template #header="{ titleId, titleClass }">
+          <div class="settings-dialog-heading">
+            <span :id="titleId" :class="titleClass">{{ $t('codeRecognitionRules') }}</span>
             <el-tooltip :show-after="0" :hide-after="0" effect="dark" :content="$t('codeRecognitionRulesDesc')">
               <NavigationIcon name="info" class="warning" />
             </el-tooltip>
@@ -856,10 +852,12 @@ import SettingsWorkspace from "@/components/settings-workspace/index.vue";
 import ConfigStatus from '@/components/config-status/index.vue'
 import CredentialField from '@/components/credential-field/index.vue'
 import ChatBotSettings from './ChatBotSettings.vue'
+import DomainSettings from './DomainSettings.vue'
 
 const systemSections = [
   { key: 'general', label: 'settingsGeneral', icon: 'settings', description: 'settingsGeneralDesc' },
   { key: 'mail', label: 'settingsMail', icon: 'mail', description: 'settingsMailDesc' },
+  { key: 'domains', label: 'settingsDomains', icon: 'globe', description: 'settingsDomainsDesc' },
   { key: 'integrations', label: 'settingsIntegrations', icon: 'link', description: 'settingsIntegrationsDesc' },
   { key: 'security', label: 'settingsSecurity', icon: 'shield', description: 'settingsSecurityDesc' },
   { key: 'notice', label: 'noticeTitle', icon: 'bell', description: 'settingsNoticeDesc' },
@@ -1750,13 +1748,6 @@ function editSetting(settingForm, refreshStatus = true, onFailure) {
   margin-right: 2px;
 }
 
-.title-icon.warning {
-  position: relative;
-  top: 2px;
-  cursor: pointer;
-  margin-left: 2px;
-}
-
 .warning {
   margin-left: 2px;
   color: grey;
@@ -1860,19 +1851,17 @@ function editSetting(settingForm, refreshStatus = true, onFailure) {
   width: 500px !important;
 }
 
-.forward-dialog {
-  .forward-head {
-    display: flex;
-    align-items: center;
-
-    .forward-set-title {
-      top: 1px;
-      padding-right: 5px;
-      position: relative;
-      font-size: 16px;
-      font-weight: bold;;
-    }
-  }
+.settings-dialog-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.settings-dialog-heading .warning {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  color: var(--mac-text-2);
 }
 
 .error-image {

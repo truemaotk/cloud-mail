@@ -40,24 +40,26 @@ async function save(channel, token, enabled) {
   });
 }
 
-function intercept(channel, text, code = 0) {
+function intercept(channel, text, code = 0, recipient) {
   const { host, path } = channels[channel];
   fetchMock.get(host).intercept({
     path, method: 'POST',
     body: raw => {
       const payload = JSON.parse(raw);
+      const message = channel === 'feishu' ? payload.content?.text : payload.text?.content;
+      if (!message?.includes(text) || (recipient && !message.includes(recipient))) return false;
       return channel === 'feishu'
-        ? payload.msg_type === 'text' && payload.content.text.includes(text) && !!payload.timestamp && !!payload.sign
-        : payload.msgtype === 'text' && payload.text.content.includes(text);
+        ? payload.msg_type === 'text' && !!payload.timestamp && !!payload.sign
+        : payload.msgtype === 'text';
     },
   }).reply(200, JSON.stringify(channel === 'feishu' ? { code } : { errcode: code }));
 }
 
-async function receive(subject) {
+async function receive(subject, recipient = email) {
   const from = 'sender@notify.test';
   const body = [
     'From: Sender <' + from + '>',
-    'To: Admin <' + email + '>',
+    'To: <' + recipient + '>',
     'Subject: ' + subject,
     'Message-ID: <' + crypto.randomUUID() + '@notify.test>',
     'Content-Type: text/plain; charset=utf-8', '', 'Synthetic test body',
@@ -65,11 +67,12 @@ async function receive(subject) {
   const ctx = createExecutionContext();
   const raw = new Response(body).body;
   await worker.email({
-    from, to: email, raw,
+    from, to: recipient, raw,
     setReject(reason) { throw new Error('Unexpected rejection: ' + reason); },
   }, env, ctx);
   await waitOnExecutionContext(ctx);
-  expect((await env.db.prepare('SELECT subject FROM email WHERE subject = ?').bind(subject).first())?.subject).toBe(subject);
+  expect(await env.db.prepare('SELECT subject, to_email FROM email WHERE subject = ?').bind(subject).first())
+    .toMatchObject({ subject, to_email: recipient });
 }
 
 beforeEach(() => {
@@ -125,6 +128,29 @@ it('surfaces a mocked Feishu signature rejection and WeCom rate limit instead of
   }
   fetchMock.assertNoPendingInterceptors();
 });
+
+it('pushes incoming mail from a newly added domain to both bots under its forwarding rule', async () => {
+  const token = await seedAdmin();
+  const recipient = 'team@second.test';
+  expect((await json('setting/domains/save', {
+    token, method: 'PUT',
+    body: { name: 'second.test', mode: 'off', receiveEnabled: true, isDefault: false, dailyLimit: 100 },
+  })).code).toBe(200);
+  expect((await json('account/add', { token, method: 'POST', body: { email: recipient } })).code).toBe(200);
+  expect((await json('setting/set', {
+    token, method: 'PUT', body: { ruleType: 1, ruleEmail: recipient },
+  })).code).toBe(200);
+
+  for (const channel of Object.keys(channels)) {
+    expect((await save(channel, token, true)).code).toBe(200);
+    intercept(channel, 'Synthetic test body', 0, recipient);
+  }
+
+  await receive('Incoming message to the new domain', recipient);
+  fetchMock.assertNoPendingInterceptors();
+  expect(await env.db.prepare('SELECT COUNT(*) AS n FROM chat_bot_delivery').first('n')).toBe(0);
+});
+
 it('retries queued new-mail notifications through the Worker scheduled entrypoint', async () => {
   const token = await seedAdmin();
   for (const channel of Object.keys(channels)) {

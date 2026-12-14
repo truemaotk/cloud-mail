@@ -7,10 +7,11 @@ export const mailFolders = [
   { path: 'archived', name: 'archived', label: 'mailArchived', icon: 'archive' },
   { path: 'spam', name: 'spam', label: 'mailSpam', icon: 'spam' },
   { path: 'trash', name: 'trash', label: 'mailTrash', icon: 'delete' },
+  { path: 'all-mail', name: 'all-email', label: 'allMail', icon: 'list' },
 ]
 
-export const allMailFolder = { path: 'all-mail', name: 'all-email', label: 'allMail', icon: 'list' }
-export const workspaceFolders = [...mailFolders, allMailFolder]
+export const adminMailFolder = { path: 'admin-mail', name: 'admin-email', label: 'siteMail', icon: 'list', permission: 'all-email:query' }
+export const workspaceFolders = [...mailFolders, adminMailFolder]
 
 export function workspaceFolder(route) {
   return route.meta.workspace || (route.name === 'content'

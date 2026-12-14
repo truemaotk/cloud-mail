@@ -19,9 +19,14 @@ const route = useRoute()
 const selector = '[data-tooltip], [data-rail-label], [title], button[aria-label], a[aria-label], .nav-main, .nav-child, .nav-group-toggle, .section-link, .el-dialog__headerbtn'
 let anchor
 let generation = 0
+// A date picker or menu can disappear without dispatching pointerout.
+const anchorVisibility = new IntersectionObserver(entries => {
+  if (entries.some(entry => entry.target === anchor && !entry.isIntersecting)) hide()
+})
 
 function hide() {
   generation++
+  anchorVisibility.disconnect()
   if (anchor) {
     const ids = (anchor.getAttribute('aria-describedby') || '').split(/\s+/).filter(id => id && id !== 'mail-instant-tooltip')
     if (ids.length) anchor.setAttribute('aria-describedby', ids.join(' '))
@@ -36,6 +41,7 @@ async function show(event) {
   if (event.type === 'pointerover' && (event.pointerType === 'touch' || event.buttons)) return
   const target = event.target?.closest?.(selector)
   if (!target || target.closest('[inert]')) return hide()
+  if (target.hasAttribute('data-tooltip-overflow') && target.scrollWidth <= target.clientWidth) return hide()
   if (target.getAttribute('aria-expanded') === 'true' && !target.matches('.nav-group-toggle')) return hide()
   // Visible sidebar labels and segmented choices already explain themselves.
   // Keep immediate hints for icon-only controls, not form/editor surfaces.
@@ -56,6 +62,7 @@ async function show(event) {
   if (!text) return hide()
   hide()
   anchor = target
+  anchorVisibility.observe(target)
   const current = generation
   hint.value = text
   target.setAttribute('aria-describedby', [target.getAttribute('aria-describedby'), 'mail-instant-tooltip'].filter(Boolean).join(' '))

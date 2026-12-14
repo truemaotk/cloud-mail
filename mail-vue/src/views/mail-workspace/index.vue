@@ -2,7 +2,7 @@
   <section ref="workspace" class="mail-workspace"
            :class="{ 'has-message': messageId, 'wide-reading': uiStore.wideReading, 'split-reading': !uiStore.wideReading }"
            :style="{ '--list-width': listWidth ? listWidth + 'px' : undefined }">
-    <section class="message-list-pane" :aria-label="$t('mailReadingList')">
+    <section ref="listPane" id="mail-message-list" class="message-list-pane" :aria-label="$t('mailReadingList')">
       <div class="message-list-toolbar">
         <el-checkbox v-model="allSelected" :indeterminate="!!selected.length && !allSelected"
                      :disabled="!rows.length" :aria-label="$t('selectAllMail')" />
@@ -65,11 +65,9 @@
           </span>
         </template>
         <ToolbarButton v-else icon="refresh" :label="$t('refreshMail')" :busy="refreshing" @click="refresh" />
+        <PaneGrip class="message-resize" controls="mail-message-list" :label="$t('mailResizeList')" :value="paneSize"
+               :min="minListWidth" :max="maxListWidth" @resize="resizeList" @commit="saveListWidth" @reset="resetWidth" />
       </div>
-      <div class="message-resize" role="separator" tabindex="0" aria-orientation="vertical"
-           :aria-label="$t('mailResizeList')" :aria-valuenow="Math.round(listWidth || defaultWidth())" :aria-valuemin="minListWidth" :aria-valuemax="maxListWidth"
-           @pointerdown="beginResize" @pointermove="resizeList" @pointerup="finishResize" @pointercancel="finishResize"
-           @keydown.left.prevent="adjustWidth(-16)" @keydown.right.prevent="adjustWidth(16)" @dblclick="resetWidth" />
       <el-scrollbar ref="listBody" class="message-list-body" :aria-busy="loading">
         <el-skeleton v-if="loading && !rows.length" animated aria-hidden="true">
           <template #template>
@@ -107,6 +105,7 @@
             <span class="message-copy">
               <span class="message-subject-line">
                 <span class="message-subject" :title="row.subject">{{ row.subject || $t('noSubject') }}</span>
+                <span v-if="isAllMail && row.mailboxAddress" class="message-mailbox" :title="row.mailboxAddress">{{ row.mailboxAddress }}</span>
                 <LabelChips :ids="row.labelIds" />
               </span>
               <span v-if="row.listText || row.text" class="message-snippet">{{ row.listText || row.text }}</span>
@@ -119,6 +118,7 @@
 
     <section class="message-reading-pane" :aria-label="$t('mailReadingPane')" :aria-busy="!!messageId && !activeMessage">
       <MailReader v-if="activeMessage" :key="activeMessage.emailId" class="message-loaded" embedded
+                  :receipt-busy="receiptBusy" @refresh-receipt="refreshReceipt"
                   :read-state="activeReadState" :read-busy="updatingRead.has(activeMessage.emailId)"
                   @toggle-star="toggleStar(activeMessage)" @mark="markRead([activeMessage.emailId], $event)">
         <template #toolbar>
@@ -185,6 +185,8 @@
 </template>
 
 <script setup>
+import PaneGrip from '@/components/pane-grip/index.vue'
+import { useElementSize } from '@vueuse/core'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -233,10 +235,12 @@ const labelId = computed(() => {
 const labelQuery = computed(() => labelId.value ? { label: labelId.value } : undefined)
 const labelItem = row => ({ id: row.emailId, labelIds: row.labelIds ?? [] })
 const selectedLabelItems = computed(() => rows.value.filter(row => selected.value.includes(row.emailId)).map(labelItem))
-const isAdmin = computed(() => props.folder === 'all-mail')
+const isAdmin = computed(() => props.folder === 'admin-mail')
+const isAllMail = computed(() => props.folder === 'all-mail')
+const scopedAccountId = computed(() => isAdmin.value || isAllMail.value ? undefined : accountStore.currentAccountId)
 const canDeleteAdmin = computed(() => hasPerm('all-email:delete'))
 const search = computed(() => isAdmin.value ? emailStore.adminSearch
-  : (props.folder === 'sent' ? sendStore : emailStore).searchParams)
+  : isAllMail.value ? emailStore.allMailSearch : (props.folder === 'sent' ? sendStore : emailStore).searchParams)
 const adminTypes = { all: 'all', receive: 'received', send: 'sent', delete: 'selectDeleted', noone: 'noRecipientTitle' }
 const adminType = ref('receive')
 const adminSort = ref(0)
@@ -259,12 +263,13 @@ const activeMessage = computed(() => {
     && entry.mailbox === props.folder && entry.viewerId === userStore.user.userId
     && entry.email?.emailId === messageId.value ? entry.email : null
 })
-const actionFolder = computed(() => isAdmin.value ? activeMessage.value?.personalFolder : props.folder)
+const actionFolder = computed(() => isAdmin.value || isAllMail.value ? activeMessage.value?.personalFolder : props.folder)
 
 const rows = ref([])
 const selected = ref([])
 const loading = ref(false)
 const refreshing = ref(false)
+const receiptBusy = ref(false)
 const deleting = ref(false)
 const failed = ref(false)
 const unreadOnly = ref(false)
@@ -273,12 +278,14 @@ const updatingRead = reactive(new Set())
 const total = ref(0)
 const offset = ref(0)
 const listBody = ref(null)
+const listPane = ref(null)
+const { width: paneSize } = useElementSize(listPane, { width: 352, height: 0 }, { box: 'border-box' })
 const workspace = ref(null)
 const minListWidth = 280
-const maxListWidth = 560
+const { width: workspaceWidth } = useElementSize(workspace)
+const maxListWidth = computed(() => Math.min(560, Math.max(minListWidth, workspaceWidth.value - 360)))
 const savedWidth = Number(localStorage.getItem('mail-list-px'))
-const listWidth = ref(savedWidth >= minListWidth && savedWidth <= maxListWidth ? savedWidth : 0)
-let resizePointer
+const listWidth = ref(savedWidth >= minListWidth && savedWidth <= 560 ? savedWidth : 0)
 const pageSize = 25
 let listVersion = 0
 let readerVersion = 0
@@ -361,7 +368,7 @@ async function reload() {
   loading.value = true
   failed.value = false
   const folder = props.folder
-  const accountId = accountStore.currentAccountId
+  const accountId = scopedAccountId.value
   try {
     let result
     if (isAdmin.value) {
@@ -385,7 +392,7 @@ async function reload() {
       })
       result = { total: found.length, list: found.slice(offset.value, offset.value + pageSize) }
     } else {
-      if (!accountId) return
+      if (!isAllMail.value && !accountId) return
       result = await workspaceList(folder, accountId, offset.value, pageSize, search.value, unreadOnly.value, labelId.value)
     }
     if (version !== listVersion) return
@@ -415,12 +422,26 @@ function scheduleSnoozedRefresh(timestamp) {
   }
 }
 
+async function refreshReceipt() {
+  const message = activeMessage.value
+  if (!message?.receipt || receiptBusy.value) return
+  receiptBusy.value = true
+  try {
+    const detail = isAdmin.value ? await allEmailDetail(message.emailId)
+      : await workspaceDetail(props.folder, scopedAccountId.value, message.emailId, labelId.value)
+    if (activeMessage.value === message && detail) {
+      Object.assign(message, { receipt: detail.receipt, status: detail.status, message: detail.message })
+    }
+  } catch { /* The request layer displays the error. */ }
+  finally { receiptBusy.value = false }
+}
 async function refresh() {
   if (refreshing.value) return
   refreshing.value = true
   try {
     await Promise.all([
       reload(),
+      refreshReceipt(),
       emailStore.refreshUnreadCounts(),
       new Promise(resolve => window.setTimeout(resolve, 300)),
     ])
@@ -440,17 +461,11 @@ function setUnreadOnly(value) {
   unreadOnly.value = value
 }
 
-function defaultWidth() {
-  return 352
+function resizeList(width) {
+  listWidth.value = Math.round(Math.min(maxListWidth.value, Math.max(minListWidth, width)))
 }
 
-function clampWidth(value) {
-  const available = workspace.value ? workspace.value.clientWidth - 360 : maxListWidth
-  return Math.round(Math.min(maxListWidth, Math.max(minListWidth, Math.min(available, value))))
-}
-
-function adjustWidth(delta) {
-  listWidth.value = clampWidth((listWidth.value || defaultWidth()) + delta)
+function saveListWidth() {
   localStorage.setItem('mail-list-px', String(listWidth.value))
 }
 
@@ -459,27 +474,8 @@ function resetWidth() {
   localStorage.removeItem('mail-list-px')
 }
 
-function beginResize(event) {
-  if (event.button !== 0) return
-  resizePointer = event.pointerId
-  event.currentTarget.setPointerCapture(event.pointerId)
-  event.preventDefault()
-}
-
-function resizeList(event) {
-  if (event.pointerId !== resizePointer) return
-  const rect = workspace.value.getBoundingClientRect()
-  listWidth.value = clampWidth(event.clientX - rect.left)
-}
-
-function finishResize(event) {
-  if (event.pointerId !== resizePointer) return
-  resizePointer = undefined
-  if (listWidth.value) localStorage.setItem('mail-list-px', String(listWidth.value))
-}
-
-watch([() => props.folder, () => isAdmin.value ? null : accountStore.currentAccountId,
-  () => isAdmin.value ? null : accountStore.currentAccount?.allReceive, search, unreadOnly, adminType, adminSort, labelId],
+watch([() => props.folder, scopedAccountId,
+  () => scopedAccountId.value ? accountStore.currentAccount?.allReceive : undefined, search, unreadOnly, adminType, adminSort, labelId],
   (values, previous) => {
     if (previous.length && values[0] !== previous[0]) unreadOnly.value = false
     if (!isAdmin.value && previous.length && values[0] === previous[0] && values[1] !== previous[1] && route.name === 'content') closeReader()
@@ -494,7 +490,7 @@ watch([() => props.folder, () => isAdmin.value ? null : accountStore.currentAcco
 watch(() => emailStore.workspaceRevision, () => reload())
 watch(() => emailStore.newMail, arrival => {
   if (!arrival || refreshing.value || selected.value.length || offset.value) return
-  if (isAdmin.value && ['receive', 'all'].includes(adminType.value)) reload()
+  if (isAllMail.value || (isAdmin.value && ['receive', 'all'].includes(adminType.value))) reload()
   if (props.folder === 'inbox' && (accountStore.currentAccount?.allReceive ? arrival.inboxes.length
     : arrival.inboxes.includes(accountStore.currentAccountId))) reload()
 })
@@ -529,12 +525,12 @@ function closeReader() {
   if (currentFolder.value) return router.replace({ name: currentFolder.value.name, query: labelQuery.value })
 }
 
-watch([() => route.fullPath, () => isAdmin.value ? null : accountStore.currentAccountId], async () => {
+watch([() => route.fullPath, scopedAccountId], async () => {
   const version = ++readerVersion
   loadedMessageId.value = null
   if (route.name !== 'content') return
   if (isAdmin.value && !hasPerm('all-email:query')) return router.replace({ name: 'email' })
-  if (!isAdmin.value && !accountStore.currentAccountId) return
+  if (!isAdmin.value && !isAllMail.value && !scopedAccountId.value) return
   if (!messageId.value) {
     const previous = emailStore.contentData
     if (previous.mailbox === props.folder && previous.viewerId === userStore.user.userId && previous.email?.emailId) {
@@ -545,7 +541,7 @@ watch([() => route.fullPath, () => isAdmin.value ? null : accountStore.currentAc
   const folder = props.folder
   try {
     const detail = isAdmin.value ? await allEmailDetail(messageId.value)
-      : await workspaceDetail(folder, accountStore.currentAccountId, messageId.value, labelId.value)
+      : await workspaceDetail(folder, scopedAccountId.value, messageId.value, labelId.value)
     if (version !== readerVersion) return
     if (!detail) return closeReader()
     emailStore.openMessage(detail, folder, true)
@@ -667,7 +663,7 @@ onMounted(() => {
   timer = window.setInterval(() => {
     ticks++
     const interval = Number(settingStore.settings.autoRefresh)
-    const autoRefresh = props.folder === 'inbox' || (isAdmin.value && ['receive', 'all'].includes(adminType.value))
+    const autoRefresh = isAllMail.value || props.folder === 'inbox' || (isAdmin.value && ['receive', 'all'].includes(adminType.value))
     if (autoRefresh && interval > 1 && ticks % interval === 0 && !loading.value
         && !refreshing.value && !document.hidden && !selected.value.length && !offset.value) {
       reload()
@@ -690,7 +686,7 @@ onBeforeUnmount(() => {
  * 行内对齐线（列表左缘起）：复选框 12px，状态列 36px，文本 62px，日期右对齐 16px。
  */
 .mail-workspace {
-  --row-pad-start: 12px;
+  --row-pad-start: var(--workspace-padding);
   --row-pad-end: 16px;
   --row-check: 16px;
   --row-status: 24px;
@@ -700,13 +696,12 @@ onBeforeUnmount(() => {
   grid-template-columns: minmax(0, 1fr);
   min-width: 0;
   min-height: 0;
-  margin-block-start: 12px;
+  margin-block-start: 0;
   overflow: hidden;
-  border-radius: var(--r-panel);
+  border-radius: 0 0 var(--r-panel) var(--r-panel);
   background: var(--mac-surface);
-  box-shadow: 0 0 0 .5px rgb(0 0 0 / 10%), 0 4px 18px rgb(0 0 0 / 5%);
 }
-.mail-workspace.split-reading { grid-template-columns: var(--list-width, var(--mail-list-width, 352px)) minmax(0, 1fr); }
+.mail-workspace.split-reading { grid-template-columns: clamp(280px, var(--list-width, var(--mail-list-width, 352px)), 100% - 360px) minmax(0, 1fr); }
 .message-list-pane, .message-reading-pane {
   display: flex;
   flex-direction: column;
@@ -720,26 +715,10 @@ onBeforeUnmount(() => {
 .wide-reading .message-resize,
 .wide-reading.has-message .message-list-pane { display: none; }
 .split-reading .reader-back { display: none; }
-.message-resize {
-  position: absolute;
-  z-index: 2;
-  inset: 0 -4px 0 auto;
-  width: 8px;
-  cursor: col-resize;
-  touch-action: none;
-}
-.message-resize::after {
-  position: absolute;
-  inset: 0 3px;
-  background: transparent;
-  content: '';
-  transition: background-color 140ms ease;
-}
-.message-resize:hover::after, .message-resize:focus-visible::after { background: var(--mac-line-strong); }
-.message-resize:focus-visible { outline: none; }
 
 /* 窗格工具栏：两栏同高，底边连成一条线 */
 .message-list-toolbar {
+  position: relative;
   display: flex;
   flex: 0 0 auto;
   align-items: center;
@@ -747,7 +726,19 @@ onBeforeUnmount(() => {
   min-height: var(--workspace-toolbar);
   padding: 0 var(--row-pad-end) 0 var(--row-pad-start);
   border-bottom: 1px solid var(--mac-line);
-  background: var(--mac-chrome);
+  background: var(--workspace-bar-fill);
+}
+.split-reading .message-resize { right: -.5px; }
+.message-reading-pane :deep(.mail-toolbar), .reader-placeholder-toolbar { background: var(--workspace-bar-fill); }
+@media (min-width: 1025px) {
+  .split-reading .message-reading-pane:has(> .workspace-empty)::before {
+    content: '';
+    flex: none;
+    box-sizing: border-box;
+    height: var(--workspace-toolbar);
+    border-bottom: 1px solid var(--mac-line);
+    background: var(--workspace-bar-fill);
+  }
 }
 .message-list-toolbar > .el-checkbox { margin-inline-end: calc(var(--row-status)); height: 32px; }
 .list-range {
@@ -803,7 +794,7 @@ onBeforeUnmount(() => {
   min-height: var(--workspace-toolbar);
   padding-inline: 16px;
   border-bottom: 1px solid var(--mac-line);
-  background: var(--mac-chrome);
+  background: var(--workspace-bar-fill);
 }
 .reader-placeholder {
   display: grid;
@@ -886,6 +877,16 @@ onBeforeUnmount(() => {
 
 .message-subject-line { display: flex; align-items: center; gap: 5px; min-width: 0; }
 .message-subject-line .message-subject { min-width: 0; }
+.message-mailbox {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-inline-size: 50%;
+  overflow: hidden;
+  color: var(--mac-text-2);
+  font-size: var(--mac-fs-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .message-row > .el-checkbox, .row-status > * { position: relative; z-index: 1; }
 .message-summary:focus-visible { outline: none; }
 .message-row:has(.message-summary:focus-visible) { box-shadow: inset 0 0 0 2px var(--mac-focus); border-radius: 6px; }
@@ -967,9 +968,6 @@ onBeforeUnmount(() => {
   .message-resize { display: none; }
   .mail-workspace:not(.has-message) .message-reading-pane, .has-message .message-list-pane { display: none; }
   .split-reading .reader-back { display: grid; }
-}
-@media (max-width: 767px) {
-  .mail-workspace { margin-block-start: 8px; }
 }
 @media (pointer: coarse) {
   .toolbar-button.row-star { opacity: 1; }

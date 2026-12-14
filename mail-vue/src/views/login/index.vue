@@ -64,8 +64,8 @@
             <EmailField
               id="login-email"
               v-model="form.email"
-              v-model:suffix="suffix"
-              :domains="domainList"
+              v-model:suffix="loginSuffix"
+              :domains="loginDomains"
               :full-address="hideLoginDomain"
             />
             <div class="login-field">
@@ -161,7 +161,7 @@ import router from "@/router";
 import EmailField from './EmailField.vue';
 import { ElMessageBox } from 'element-plus';
 import {useRoute} from "vue-router";
-import {computed, nextTick, reactive, ref} from "vue";
+import {computed, nextTick, reactive, ref, watch} from "vue";
 import {login} from "@/request/login.js";
 import {register} from "@/request/login.js";
 import {websiteConfig} from "@/request/setting.js";
@@ -248,6 +248,11 @@ const form = reactive({
 });
 const domainList = computed(() => settingStore.domainList)
 const suffix = ref(domainList.value[0] ?? '')
+const loginDomains = computed(() => settingStore.settings.loginDomainList ?? domainList.value)
+const loginSuffix = ref(loginDomains.value[0] ?? '')
+watch(loginDomains, domains => {
+  if (!domains.includes(loginSuffix.value)) loginSuffix.value = domains[0] ?? ''
+})
 const registerForm = reactive({
   email: '',
   password: '',
@@ -330,9 +335,9 @@ const background = computed(() => {
   } : ''
 })
 
-const getFullEmail = (email) => {
+const getFullEmail = (email, domain = suffix.value) => {
   const address = email.trim()
-  return hideLoginDomain.value || address.includes('@') ? address : address + suffix.value
+  return hideLoginDomain.value || address.includes('@') ? address : address + domain
 }
 
 const getEmailName = (email) => {
@@ -464,7 +469,7 @@ const submit = () => {
     return
   }
 
-  let email = getFullEmail(form.email);
+  let email = getFullEmail(form.email, loginSuffix.value);
 
   if (!isEmail(email)) {
     ElMessage({
@@ -686,8 +691,8 @@ function submitRegister() {
   --login-action-ink: var(--mac-accent-text);
   --el-color-primary: var(--login-action);
   --el-input-focus-border-color: var(--login-focus);
-  --login-edge: clamp(16px, min(4vw, 4vh), 48px);
-  --login-control-height: 36px;
+  --login-edge: clamp(24px, 6vmin, 72px);
+  --login-control-height: 40px;
   color-scheme: light;
 
   position: relative;
@@ -711,16 +716,16 @@ function submitRegister() {
 .login-shell {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, .94fr) minmax(0, 1.06fr);
   grid-template-rows: minmax(0, 1fr);
   width: min(100%, 980px);
-  height: max(560px, min(620px, calc(100dvh - 2 * var(--login-edge))));
+  height: clamp(490px, calc(100dvh - 2 * var(--login-edge)), 624px);
   overflow: hidden;
   border-radius: 22px;
   background: var(--glass-bg);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
-  box-shadow: var(--glass-edge), var(--mac-shadow-window);
+  box-shadow: 0 0 0 1px var(--mac-line), 0 12px 36px rgb(0 0 0 / 9%);
   animation: mac-sheet-in var(--mac-dur-4) var(--mac-spring) both;
 }
 
@@ -734,7 +739,7 @@ function submitRegister() {
   display: flex;
   align-items: center;
   gap: 9px;
-  margin-block-end: 16px;
+  margin-block-end: 20px;
   font-size: 22px;
   font-weight: 730;
   letter-spacing: -.045em;
@@ -766,7 +771,7 @@ function submitRegister() {
 }
 
 .login-scene-title {
-  font-size: clamp(23px, 2.4vw, 34px);
+  font-size: clamp(22px, 2.2vw, 28px);
   font-weight: 730;
   line-height: 1.2;
   letter-spacing: -.035em;
@@ -786,10 +791,10 @@ function submitRegister() {
   align-content: safe center;
   min-width: 0;
   min-height: 0;
-  padding: clamp(22px, 3vw, 30px) clamp(24px, 4vw, 52px);
+  padding: clamp(24px, 4vw, 44px) clamp(28px, 4.5vw, 58px);
   overflow-y: auto;
   scrollbar-width: none;
-  border-inline-start: .5px solid rgb(0 0 0 / 8%);
+  border-inline-start: 1px solid var(--login-line);
   background: var(--glass-bg-strong);
 }
 
@@ -804,12 +809,13 @@ function submitRegister() {
   min-width: 0;
 }
 
-.login-mode.el-segmented { width: 100%; margin-block-end: 20px; }
+.login-mode.el-segmented { width: 100%; padding: 4px; height: auto; margin-block-end: 22px; border-radius: 10px; }
 .login-mode :deep(.el-segmented__item) { min-height: 32px; }
 
 /* 登录与注册叠放在同一格：外框与位置不变，内容交叉淡入并带方向位移 */
 .auth-stack {
   display: grid;
+  position: relative;
 }
 /* 旧内容 100ms 内淡出，新内容延后 90ms 以弹簧滑入，两者几乎不重叠 */
 .auth-stack > .auth-pane {
@@ -818,6 +824,8 @@ function submitRegister() {
   transition: opacity 260ms var(--mac-ease) 90ms, transform var(--mac-dur-4) var(--mac-spring) 90ms, visibility 0s linear 0s;
 }
 .auth-stack > .auth-pane:not(.is-active) {
+  position: absolute;
+  inset: 0;
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
@@ -892,13 +900,22 @@ function submitRegister() {
   caret-color: var(--login-ink);
 }
 
-/* 域名后缀按字符长度分配宽度，最多占 60%，前缀拿剩下的；整组仍是一个输入框 */
 .login-form :deep(.el-input-group__append) {
-  flex: 0 0 auto;
-  width: var(--domain-width, auto);
-  max-width: 60%;
+  flex: 0 0 clamp(36%, var(--domain-width), 46%);
+  min-width: 0;
   padding: 0;
   border-radius: 0 var(--r-control) var(--r-control) 0;
+  background: var(--login-field) !important;
+  border-inline-start: 0 !important;
+}
+.login-form :deep(.el-input-group__append:has(.login-domain-select)::before) {
+  position: absolute;
+  inset-inline-start: 0;
+  top: 25%;
+  height: 50%;
+  border-inline-start: 1px solid var(--login-line);
+  content: '';
+  pointer-events: none;
 }
 .login-label-row {
   display: flex;
@@ -907,23 +924,25 @@ function submitRegister() {
   gap: 12px;
 }
 .login-forgot {
-  padding: 2px 6px;
-  margin-inline-end: -6px;
-  border-radius: var(--r-small);
+  min-height: 24px;
+  padding: 0;
+  background: transparent;
   color: var(--login-muted);
   cursor: pointer;
   font-size: 12px;
-  transition: background-color var(--mac-dur-1) ease, color var(--mac-dur-1) ease;
+  transition: color var(--mac-dur-1) ease;
 }
-.login-forgot:hover { background: var(--mac-hover); color: var(--login-ink); }
-.login-forgot:focus-visible { outline: none; outline: 2px solid var(--mac-focus); outline-offset: 1px; }
+.login-forgot:is(:hover, :focus-visible) { color: var(--login-ink); }
+.login-forgot:focus-visible { outline: 2px solid var(--mac-focus); outline-offset: 2px; }
 
 .login-form :deep(.login-domain-text) {
   display: block;
+  width: 100%;
+  min-width: 0;
   overflow: hidden;
-  padding-inline: 11px;
-  color: var(--login-muted);
-  font-size: 13px;
+  padding-inline: 12px;
+  text-align: end;
+  color: var(--mac-text-2);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -936,11 +955,25 @@ function submitRegister() {
 
 .login-form :deep(.login-domain-select .el-select__wrapper) {
   min-height: var(--login-control-height);
-  padding-inline: 10px;
+  padding-inline: 12px;
   border-radius: 0 var(--r-control) var(--r-control) 0;
   background: transparent;
   box-shadow: none;
-  font-size: 13px;
+}
+.login-form :deep(.login-domain-select .el-select__suffix) { margin-inline: 0; }
+
+.login-form :deep(.login-domain-select .el-select__placeholder) {
+  text-align: end;
+  transform: translateY(calc(-50% - 1px));
+}
+
+.login-form :deep(.email-input .el-input__inner),
+.login-form :deep(.login-domain-text),
+.login-form :deep(.login-domain-select .el-select__wrapper) {
+  font-family: var(--mac-font);
+  font-size: var(--mac-fs-body);
+  font-weight: 400;
+  letter-spacing: normal;
 }
 
 .login-form :deep(.login-domain-select .el-select__wrapper.is-focused) {
@@ -1013,6 +1046,7 @@ function submitRegister() {
 }
 
 @media (max-width: 820px) {
+  #login-box { --login-edge: clamp(18px, 5vw, 32px); }
   .login-shell {
     width: min(100%, 470px);
     grid-template-columns: minmax(0, 1fr);
@@ -1023,12 +1057,10 @@ function submitRegister() {
   .login-scene { display: none; }
 
   .login-panel {
-    padding: clamp(24px, 5vw, 32px);
+    padding: clamp(22px, 5.5vw, 34px);
     border-inline-start: 0;
     overflow: visible;
   }
-  .auth-stack { position: relative; }
-  .auth-stack > .auth-pane:not(.is-active) { position: absolute; inset: 0; }
 }
 
 @media (max-height: 680px) {

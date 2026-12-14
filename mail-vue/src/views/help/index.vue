@@ -251,7 +251,7 @@ onMounted(loadInfo)
   color: var(--el-text-color-primary);
 }
 .help-inner {
-  width: min(100%, 960px);
+  width: 100%;
   padding: 12px 0 0;
 }
 .help-intro { margin-bottom: 16px; }
@@ -275,7 +275,7 @@ onMounted(loadInfo)
 .contact-skeleton-name { width: 44%; }
 .contact-skeleton-action { width: 14px; height: 14px; }
 .contact-detail span, .help-notice, .update-note { color: var(--el-text-color-secondary); }
-.version-panel a svg, .help-links a svg { display: inline; vertical-align: text-bottom; }
+.version-panel a, .help-links a { display: inline-flex; align-items: center; gap: 3px; justify-self: start; }
 .contact-action { display: grid; place-items: center; flex: none; width: 30px; margin-inline-start: auto; color: var(--el-text-color-secondary); }
 .help-notice { margin: 0; padding: 0 16px 12px; font-size: 13px; }
 .version-panel { display: grid; gap: 12px; padding: 16px; border-top: 1px solid var(--el-border-color-lighter); font-size: 13px; }

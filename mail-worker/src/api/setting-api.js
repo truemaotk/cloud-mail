@@ -1,3 +1,4 @@
+import domainService from '../service/domain-service';
 import app from '../hono/hono';
 import result from '../model/result';
 import settingService from '../service/setting-service';
@@ -13,8 +14,8 @@ app.put('/setting/set', async (c) => {
 });
 
 app.get('/setting/query', async (c) => {
-	const [setting, { dailySendLimit }] = await Promise.all([settingService.get(c), dailySendQuota.get(c.env)]);
-	return c.json(result.ok({ ...setting, dailySendLimit }));
+	const [setting, { dailySendLimit, daySendTotal }] = await Promise.all([settingService.get(c), dailySendQuota.get(c.env)]);
+	return c.json(result.ok({ ...setting, dailySendLimit, daySendTotal }));
 });
 
 app.put('/setting/dailySendLimit', async (c) => {
@@ -91,3 +92,10 @@ app.post('/setting/chatBots/retry/:channel', async (c) => {
 	return c.json(result.ok(await chatBotService.status(c.env.db)));
 });
 
+
+app.get('/setting/domains', async c => c.json(result.ok(await domainService.list(c.env))));
+app.put('/setting/domains/save', async c => {
+ await domainService.saveDomain(c.env, await c.req.json());
+ return c.json(result.ok());
+});
+app.put('/setting/sendingAccounts/save', async c => c.json(result.ok(await domainService.saveProvider(c.env, await c.req.json()))));

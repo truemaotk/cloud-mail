@@ -432,10 +432,9 @@ window.onresize = () => {
 }
 
 .warning {
-  position: relative;
-  left: 5px;
-  top: 2px;
-  color: gray;
+  width: 16px;
+  height: 16px;
+  color: var(--mac-text-2);
   cursor: pointer;
 }
 

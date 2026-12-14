@@ -21,21 +21,22 @@
       <ToolbarButton class="mail-compose-trigger" icon="compose" :label="$t('compose')" @click="openSend" />
     </div>
     <div v-if="currentFolder" class="workspace-tools">
-      <div class="layout-switch" role="radiogroup" :aria-label="$t('mailReadingLayout')">
-        <span class="layout-thumb" :class="{ 'is-wide': uiStore.wideReading }" aria-hidden="true" />
-        <button type="button" role="radio" class="layout-option" :aria-checked="!uiStore.wideReading"
-                :aria-label="$t('mailSplitReading')" :title="$t('mailSplitReading')" @click="setReadingLayout('split')">
-          <NavigationIcon name="columns" :size="16" />
+      <div class="layout-switch" role="group" :aria-label="$t('readingAppearance')">
+        <button type="button" class="glass-square layout-option" :aria-pressed="!uiStore.wideReading"
+                :aria-label="$t('mailSplitReading')" :data-tooltip="$t('mailSplitReading')" @click="setReadingLayout('split')">
+          <NavigationIcon name="split-view" :size="18" />
         </button>
-        <button type="button" role="radio" class="layout-option" :aria-checked="uiStore.wideReading"
-                :aria-label="$t('mailWideReading')" :title="$t('mailWideReading')" @click="setReadingLayout('wide')">
-          <NavigationIcon name="rows" :size="16" />
+        <button type="button" class="glass-square layout-option" :aria-pressed="uiStore.wideReading"
+                :aria-label="$t('mailWideReading')" :data-tooltip="$t('mailWideReading')" @click="setReadingLayout('wide')">
+          <NavigationIcon name="list-view" :size="18" />
         </button>
+        <span class="appearance-divider" aria-hidden="true" />
+        <AppearanceMenu />
       </div>
       <email-search
         :store="searchStore"
         :search-options="searchOptions"
-        :hide-dates="folder === 'all-mail'"
+        :hide-dates="folder === 'admin-mail'"
         shortcut
         @search="returnToList"
         @reset="returnToList"
@@ -47,6 +48,7 @@
 <script setup>
 import router from "@/router";
 import ToolbarButton from '@/components/toolbar-button/index.vue'
+import AppearanceMenu from './AppearanceMenu.vue'
 import NavigationIcon from '@/components/navigation-icon/index.vue'
 import UnreadBadge from '@/components/unread-badge/index.vue'
 import {useUiStore} from "@/store/ui.js";
@@ -79,6 +81,9 @@ const sentSearchOptions = computed(() => [
   {label: t('searchSummaryContent'), type: 'content'},
   {label: t('searchRecipientAddress'), type: 'recipientAddress'},
 ])
+const allMailSearchOptions = computed(() => [...inboxSearchOptions.value,
+  {label: t('searchRecipientAddress'), type: 'recipientAddress'},
+])
 const adminSearchOptions = computed(() => [
   {label: t('sender'), type: 'name'},
   {label: t('subject'), type: 'subject'},
@@ -86,13 +91,19 @@ const adminSearchOptions = computed(() => [
   {label: t('selectEmail'), type: 'accountEmail'},
 ])
 const searchStore = computed(() => {
-  if (folder.value === 'all-mail') {
+  if (folder.value === 'admin-mail') {
     return { searchParams: emailStore.adminSearch, setSearchParams: emailStore.setAdminSearch }
+  }
+  if (folder.value === 'all-mail') {
+    return { searchParams: emailStore.allMailSearch, setSearchParams: emailStore.setAllMailSearch }
   }
   return folder.value === 'sent' ? sendStore : emailStore
 })
-const searchOptions = computed(() => folder.value === 'all-mail' ? adminSearchOptions.value
-  : folder.value === 'sent' ? sentSearchOptions.value : inboxSearchOptions.value)
+const searchOptions = computed(() => ({
+  'admin-mail': adminSearchOptions.value,
+  'all-mail': allMailSearchOptions.value,
+  sent: sentSearchOptions.value,
+})[folder.value] ?? inboxSearchOptions.value)
 function returnToList() {
   if (route.meta.name !== 'content') return
   if (currentFolder.value) router.replace({ name: currentFolder.value.name, query: labelTitle.value ? { label: route.query.label } : undefined })
@@ -128,9 +139,27 @@ function changeAside() {
   gap: 8px;
   min-width: 0;
 }
+.workspace-header {
+  --title-inset: 8px;
+  margin-inline: var(--mail-shell-gutter);
+  padding-inline: var(--workspace-padding);
+}
+.workspace-header::before {
+  content: '';
+  position: absolute;
+  inset: var(--title-inset) 0 0;
+  border-radius: var(--r-panel) var(--r-panel) 0 0;
+  corner-shape: var(--mac-corner);
+  background: linear-gradient(to bottom, var(--mac-surface), var(--workspace-bar-start));
+  pointer-events: none;
+  z-index: -1;
+}
+.workspace-header .header-btn { gap: 6px; }
+.workspace-header :deep(.search-bar) { height: 40px; }
 
 @media (min-width: 1025px) {
   .header { padding-block-start: calc(var(--mail-titlebar-center) * 2 - var(--mail-shell-header)); }
+  .workspace-header { --title-inset: 12px; }
 }
 
 .sidebar-toggle.toolbar-button {
@@ -179,50 +208,22 @@ function changeAside() {
   min-width: 0;
 }
 
-/* 分段控件：玻璃胶囊 + 弹簧滑块 */
 .layout-switch {
-  position: relative;
-  display: inline-grid;
-  grid-template-columns: 30px 30px;
-  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
   padding: 3px;
+  border: 1px solid var(--mac-line);
   border-radius: 999px;
   background: var(--glass-bg);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
-  box-shadow: var(--glass-edge), 0 0 0 .5px rgb(0 0 0 / 8%), 0 2px 8px rgb(0 0 0 / 6%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 12%), 0 2px 6px rgb(0 0 0 / 5%);
+  flex: none;
 }
-
-.layout-thumb {
-  position: absolute;
-  inset-block: 3px;
-  inset-inline-start: 3px;
-  width: 30px;
-  border-radius: 999px;
-  background: var(--mac-surface);
-  box-shadow: 0 0 0 .5px rgb(0 0 0 / 8%), 0 1px 3px rgb(0 0 0 / 14%);
-  transition: transform var(--mac-slide-duration) var(--mac-slide-ease);
-}
-:global(html.dark) .layout-thumb { background: var(--mac-chrome); }
-.layout-thumb.is-wide { transform: translateX(30px); }
-
-.layout-option {
-  position: relative;
-  display: grid;
-  width: 30px;
-  height: 30px;
-  place-items: center;
-  border-radius: 999px;
-  color: var(--mac-text-2);
-  cursor: pointer;
-  transition: color var(--mac-dur-2) ease;
-}
-
-.layout-option:hover { color: var(--mac-text); }
-.layout-option[aria-checked='true'] { color: var(--mac-text); }
-.layout-option:focus-visible { outline: none; outline: 2px solid var(--mac-focus); outline-offset: 1px; }
-
-@media (max-width: 1024px) { .layout-switch { display: none; } }
+.appearance-divider { width: 1px; height: 16px; margin-inline: 2px; background: var(--mac-line-strong); }
+@media (min-width: 1025px) { .sidebar-toggle-wrap { display: none; } }
+@media (max-width: 1024px) { .layout-option, .appearance-divider { display: none; } }
 
 @media (max-width: 767px) {
   .header { gap: 8px; }
@@ -230,6 +231,10 @@ function changeAside() {
   .writer-box { display: flex; flex-shrink: 0; }
   .workspace-header .header-btn { flex: none; }
   .workspace-header .breadcrumb-item { display: none; }
+  .workspace-header { padding: 6px 6px 0; }
+  .workspace-header :deep(.search-bar) { height: 36px; }
+  .workspace-tools { gap: 6px; }
+  .workspace-tools :deep(.email-search) { min-width: 0; }
 }
 
 

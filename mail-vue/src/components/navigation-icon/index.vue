@@ -6,10 +6,10 @@
 <script setup>
 import {
   Mail, Inbox, Send, FileText, SquarePen, Star, Shield, ChartNoAxesColumnIncreasing,
-  Mails, UserRound, ShieldCheck, KeyRound, Settings, Monitor, Bell, Link, Info, Folder, Copy,
+  Mails, UserRound, ShieldCheck, KeyRound, Settings, Monitor, Bell, Link, Globe, Info, Folder, Copy,
   Ellipsis, Pin, LogOut, UserRoundPlus, Plus, X, Paperclip, Search, RefreshCw,
   ArrowDownWideNarrow, ArrowUpNarrowWide, Eraser, Trash2, ArrowLeft, Reply, Forward, MailOpen,
-  PanelLeft, ChevronRight, MailX, MailCheck, CircleCheck, CircleX, CircleAlert, Clock, Clipboard,
+  PanelLeft, PanelsTopLeft, List, SunMoon, GripVertical, ChevronRight, ChevronsUpDown, MailX, MailCheck, CircleCheck, CircleX, CircleAlert, Clock, Clipboard,
   Ban, Mailbox, Image, GitBranch, Coffee, BookOpen, Eye, Download, LoaderCircle, FileArchive,
   FileImage, FileVideo, FileAudio, FileSpreadsheet, Presentation, File, ArrowUpRight,
   Archive, ArchiveRestore, OctagonAlert, SlidersHorizontal, Maximize2, Minimize2, Minus, Headset, Columns3, Rows3, CircleEllipsis, CircleUserRound, Tag
@@ -38,6 +38,7 @@ const icons = {
   screen: Monitor,
   bell: Bell,
   link: Link,
+  globe: Globe,
   info: Info,
   folder: Folder,
   copy: Copy,
@@ -60,7 +61,12 @@ const icons = {
   forward: Forward,
   'mark-read': MailOpen,
   'panel-left': PanelLeft,
+  'split-view': PanelsTopLeft,
+  'list-view': List,
+  appearance: SunMoon,
+  grip: GripVertical,
   chevron: ChevronRight,
+  switch: ChevronsUpDown,
   'mail-deleted': MailX,
   'mail-received': MailCheck,
   'mail-delivered': CircleCheck,

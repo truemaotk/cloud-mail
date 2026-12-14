@@ -1,3 +1,4 @@
+import domainService from './domain-service';
 import BizError from '../error/biz-error';
 import verifyUtils from '../utils/verify-utils';
 import emailUtils from '../utils/email-utils';
@@ -5,8 +6,9 @@ import userService from './user-service';
 import emailService from './email-service';
 import orm from '../entity/orm';
 import account from '../entity/account';
+import user from '../entity/user';
 import { and, asc, eq, gt, inArray, count, sql, ne, or, lt, desc } from 'drizzle-orm';
-import {accountConst, isDel, settingConst} from '../const/entity-const';
+import {accountConst, isDel, settingConst, userConst} from '../const/entity-const';
 import settingService from './setting-service';
 import turnstileService from './turnstile-service';
 import roleService from './role-service';
@@ -35,7 +37,7 @@ const accountService = {
 			throw new BizError(t('notEmail'));
 		}
 
-		if (!c.env.domain.includes(emailUtils.getDomain(email))) {
+		if (!await domainService.has(c.env, emailUtils.getDomain(email))) {
 			throw new BizError(t('notExistDomain'));
 		}
 
@@ -109,6 +111,20 @@ const accountService = {
 
 	selectByEmailIncludeDel(c, email) {
 		return orm(c).select().from(account).where(sql`${account.email} COLLATE NOCASE = ${email}`).get();
+	},
+
+	// Only an explicitly configured, active administrator mailbox can collect unmatched mail.
+	async catchAllMailbox(c, recipient, noRecipient, cache = {}) {
+		const { admin, CATCH_ALL_TO_ADMIN } = c.env;
+		if (CATCH_ALL_TO_ADMIN !== true || !admin || noRecipient !== settingConst.noRecipient.OPEN) return;
+		if (emailUtils.getDomain(recipient).toLowerCase() !== emailUtils.getDomain(admin).toLowerCase()) return;
+		// A batch can include multiple unknown recipients. Only look up the owner once.
+		cache.owner ??= orm(c).select({ userId: account.userId, accountId: account.accountId, email: account.email })
+			.from(account).innerJoin(user, eq(user.userId, account.userId))
+			.where(and(eq(account.email, admin), eq(user.email, admin),
+				eq(account.isDel, isDel.NORMAL), eq(user.isDel, isDel.NORMAL), eq(user.status, userConst.status.NORMAL)))
+			.get();
+		return cache.owner;
 	},
 
 	list(c, params, userId) {

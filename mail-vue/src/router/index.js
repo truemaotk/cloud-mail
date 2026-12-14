@@ -21,7 +21,7 @@ const routes = [
                 meta: { title: folder.label, name: folder.name, workspace: folder.path, menu: true },
             })),
             {
-                path: '/:mailbox(inbox|starred|sent|snoozed|archived|spam|trash|all-mail)/messages/:messageId(\\d+)?',
+                path: '/:mailbox(inbox|starred|sent|snoozed|archived|spam|trash|all-mail|admin-mail)/messages/:messageId(\\d+)?',
                 name: 'content',
                 component: () => import('@/views/content/index.vue'),
                 meta: {

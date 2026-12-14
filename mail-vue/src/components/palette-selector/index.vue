@@ -1,10 +1,10 @@
 <template>
-  <div class="palette-library" role="radiogroup" :aria-label="t('paletteTitle')">
+  <div class="palette-library" :class="{ 'palette-compact': compact }" role="radiogroup" :aria-label="t('paletteTitle')">
     <section v-for="group in groups" :key="group.key" class="palette-group" :aria-label="t(group.label)">
       <h4>{{ t(group.label) }}</h4>
       <div class="palette-options">
     <label v-for="item in group.items" :key="item.key" class="palette-option"
-           :class="{ 'is-selected': current === item.key }" :data-tooltip="`${t(item.label)} · ${item.origin} · ${item.swatch} (${t('paletteApproximate')})`">
+           :class="{ 'is-selected': current === item.key }" :data-tooltip="compact ? undefined : `${t(item.label)} · ${item.origin} · ${item.swatch} (${t('paletteApproximate')})`">
       <input type="radio" :name="groupName" :value="item.key" :checked="current === item.key"
              @change="choose(item.key)">
       <span class="palette-swatch" :style="{ '--swatch': item.swatch }" aria-hidden="true">
@@ -14,7 +14,7 @@
     </label>
       </div>
     </section>
-    <p class="palette-current" aria-live="polite">{{ t(selected.label) }} · {{ selected.origin }} · {{ selected.swatch }} · {{ t('paletteApproximate') }}</p>
+    <p v-if="!compact" class="palette-current" aria-live="polite">{{ t(selected.label) }} · {{ selected.origin }} · {{ selected.swatch }} · {{ t('paletteApproximate') }}</p>
   </div>
 </template>
 
@@ -25,6 +25,7 @@ import { useUiStore } from '@/store/ui.js'
 import { palettes, paletteGroups, getPalette } from '@/utils/palettes.js'
 
 const { t } = useI18n()
+defineProps({ compact: Boolean })
 const uiStore = useUiStore()
 const groupName = useId()
 const current = computed(() => getPalette(uiStore.palette).key)
@@ -117,5 +118,19 @@ function choose(key) {
 
 .palette-option:has(input:focus-visible) { outline: 2px solid var(--mac-focus); outline-offset: 0; }
 
+.palette-compact { max-height: min(230px, 40dvh); overflow-y: auto; overscroll-behavior: contain; padding: 3px; gap: 10px; }
+.palette-compact .palette-group + .palette-group { padding-top: 10px; }
+.palette-compact h4 { margin: 0 4px 4px; }
+.palette-compact .palette-options { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px; }
+.palette-compact .palette-option {
+  grid-template-columns: 16px minmax(0, 1fr); justify-items: start; align-items: center;
+  gap: 7px; min-height: 32px; padding: 4px 6px; border-radius: 6px;
+}
+.palette-compact .palette-option.is-selected { background: var(--mac-selected); }
+.palette-compact .palette-name { text-align: start; }
+.palette-compact .palette-swatch { width: 14px; height: 14px; }
+.palette-compact .is-selected .palette-swatch { box-shadow: inset 0 0 0 1px var(--mac-line-strong); }
+.palette-compact .swatch-check { width: 5px; height: 5px; }
+.palette-compact .palette-option:has(input:focus-visible) { outline-offset: -2px; }
 
 </style>

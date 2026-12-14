@@ -1,5 +1,5 @@
 import {useUserStore} from "@/store/user.js";
-import { mailFolders } from '@/utils/mail-workspace.js'
+import { adminMailFolder, mailFolders } from '@/utils/mail-workspace.js'
 
 export default {
     mounted(el, binding) {
@@ -84,14 +84,14 @@ const routers = {
             menu: true
         }
     }],
-    'all-email:query': [{
-        path: '/all-mail',
-        name: 'all-email',
+    [adminMailFolder.permission]: [{
+        path: '/' + adminMailFolder.path,
+        name: adminMailFolder.name,
         component: () => import('@/views/mail-workspace/index.vue'),
         meta: {
-            title: 'allMail',
-            name: 'all-email',
-            workspace: 'all-mail',
+            title: adminMailFolder.label,
+            name: adminMailFolder.name,
+            workspace: adminMailFolder.path,
             menu: true
         }
     }],

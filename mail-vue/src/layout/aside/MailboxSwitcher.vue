@@ -4,7 +4,7 @@
       v-model:visible="open"
       trigger="click"
       role="dialog"
-      :aria-label="$t('mailboxSwitcher')"
+      :aria-label="$t('domainMailboxSwitcher')"
       :placement="compact ? 'right-start' : 'bottom-start'"
       :offset="compact ? 10 : -1"
       :show-arrow="false"
@@ -13,25 +13,31 @@
       effect="light"
       popper-class="mailbox-switch-popover"
       :popper-style="!compact && triggerWidth ? { width: triggerWidth + 'px' } : undefined"
-      @show="focusSelectedMailbox"
+      @show="focusMailbox"
+      @hide="openPendingDialog"
     >
-      <button ref="trigger" type="button" class="mailbox-switch-trigger"
-              :data-tooltip="$t('mailboxSwitcher')"
-              :aria-label="compact ? $t('mailboxSwitcher') + ' ' + currentAddress : undefined"
-              :data-rail-label="compact ? $t('mailboxSwitcher') : undefined"
+      <button ref="trigger" type="button" class="mailbox-switch-trigger sidebar-identity"
+              :data-tooltip="$t('domainMailboxSwitcher')"
+              :aria-label="$t('domainMailboxSwitcher') + ' · ' + currentAddress"
+              :data-rail-label="compact ? $t('domainMailboxSwitcher') : undefined"
               aria-controls="sidebar-mailbox-picker" :aria-expanded="open" aria-haspopup="dialog"
               @keydown="rememberKeyboard" @keydown.esc.stop="closeFromKeyboard"
               @pointerdown="keyboardOpening = false">
-        <span class="mailbox-switch-icon"><NavigationIcon name="mail" :size="20" /></span>
+        <span class="mailbox-switch-icon identity-symbol"><NavigationIcon name="mail" :size="17" /></span>
         <span class="mailbox-switch-label">
-          <strong>{{ $t('mailboxSwitcher') }}</strong>
-          <span>{{ currentAddress }}</span>
+          <span class="mailbox-domain-line">
+            <strong>{{ currentDomain || $t('domainMailboxes') }}</strong>
+            <small v-if="domainCount > 1">{{ $t('mailboxDomainCount', { count: domainCount }) }}</small>
+          </span>
+          <span class="mailbox-current-address">{{ currentAddress }}</span>
         </span>
-        <NavigationIcon class="disclosure-chevron" name="chevron" :size="15" />
+        <NavigationIcon class="switch-indicator" name="switch" :size="15" />
       </button>
       <template #content>
         <section id="sidebar-mailbox-picker" ref="panel" @keydown.esc.stop="closeFromKeyboard">
-          <MailboxPanel compact :picker-open="open" @select="closeFromKeyboard" @dialog-open="open = false" />
+          <MailboxPanel compact :picker-open="open" @domain-count="domainCount = $event"
+                        @select="closeFromKeyboard" @dialog-open="queueDialog"
+                        @mailbox-added="showAddedMailbox" />
         </section>
       </template>
     </el-tooltip>
@@ -53,11 +59,15 @@ const uiStore = useUiStore()
 const accountStore = useAccountStore()
 const userStore = useUserStore()
 const open = ref(false)
+const domainCount = ref(0)
 const trigger = ref(null)
 const { width: triggerWidth } = useElementSize(trigger, undefined, { box: 'border-box' })
 const panel = ref(null)
 let keyboardOpening = false
+let pendingDialog
+let addedMailboxId
 const currentAddress = computed(() => accountStore.currentAccount?.email || userStore.user?.email || '')
+const currentDomain = computed(() => currentAddress.value.split('@')[1])
 
 watch(() => uiStore.asideShow, () => {
   open.value = false
@@ -67,7 +77,16 @@ function rememberKeyboard(event) {
   if (!open.value && (event.key === 'Enter' || event.key === ' ')) keyboardOpening = true
 }
 
-function focusSelectedMailbox() {
+async function focusMailbox() {
+  if (addedMailboxId !== undefined) {
+    const id = addedMailboxId
+    addedMailboxId = undefined
+    await nextTick()
+    const added = panel.value?.querySelector(`button[data-mailbox-id="${id}"]`)
+    added?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    added?.focus({ preventScroll: true })
+    return
+  }
   if (!keyboardOpening) return
   keyboardOpening = false
   const selected = panel.value?.querySelector('.account[aria-pressed="true"]')
@@ -76,10 +95,28 @@ function focusSelectedMailbox() {
   target?.focus()
 }
 
+function showAddedMailbox(id) {
+  addedMailboxId = id
+  open.value = true
+}
+
 function closeFromKeyboard() {
   if (!open.value) return
   open.value = false
   nextTick(() => trigger.value?.focus())
+}
+
+function queueDialog(show) {
+  pendingDialog = show
+  open.value = false
+}
+
+function openPendingDialog() {
+  if (!pendingDialog) return
+  const show = pendingDialog
+  pendingDialog = undefined
+  trigger.value?.focus({ preventScroll: true })
+  show()
 }
 </script>
 
@@ -95,16 +132,11 @@ function closeFromKeyboard() {
 
 .mailbox-switch-trigger {
   display: grid;
-  grid-template-columns: 36px minmax(0, 1fr) var(--rail-trailing-width);
-  align-items: center;
-  gap: 8px;
   width: 100%;
   min-height: 48px;
-  padding: 6px 8px 6px 6px;
-  padding-inline-end: var(--rail-trailing-inset);
   border: 0;
   box-shadow: inset 0 0 0 1px var(--mac-line);
-  border-radius: 10px;
+  border-radius: var(--r-card);
   background: var(--mac-surface);
   color: var(--mac-text);
   text-align: start;
@@ -117,25 +149,11 @@ function closeFromKeyboard() {
 
 .mailbox-switch-trigger:focus-visible { outline: 2px solid var(--mac-focus); outline-offset: -2px; }
 
-.mailbox-switch-icon {
-  display: grid;
-  justify-self: center;
-  place-items: center;
-  width: 34px;
-  height: 34px;
-  border-radius: 8px;
-  background: var(--mac-chrome);
-  border: 1px solid var(--mac-line);
-  color: var(--mac-text-2);
-}
-.mailbox-switcher:not(.is-compact) .mailbox-switch-icon {
-  background: transparent;
-  border-color: transparent;
-}
-
 .mailbox-switch-label { display: grid; min-width: 0; }
+.mailbox-domain-line { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.mailbox-domain-line small { flex: none; color: var(--mac-text-2); font-size: var(--mac-fs-caption); }
 .mailbox-switch-label strong { font-size: var(--mac-fs-chrome); line-height: var(--mac-lh-chrome); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.mailbox-switch-label span {
+.mailbox-current-address {
   overflow: hidden;
   color: var(--mac-text-2);
   font-size: var(--mac-fs-caption);
@@ -144,7 +162,12 @@ function closeFromKeyboard() {
   white-space: nowrap;
 }
 
-.mailbox-switch-trigger .disclosure-chevron { justify-self: center; width: 14px; height: 14px; color: var(--mac-text-2); }
+.mailbox-switch-trigger .switch-indicator { justify-self: center; color: var(--mac-text-2); }
+.mailbox-switcher:not(.is-compact) .mailbox-switch-icon {
+  border-radius: 8px;
+  background: var(--mac-accent);
+  color: var(--mac-accent-text);
+}
 
 /* 展开后与触发器连成一个整体：同底色、同边框，触发器底角与面板顶角变直 */
 .mailbox-switcher :deep(.mailbox-switch-popover.el-popper) {
@@ -153,7 +176,7 @@ function closeFromKeyboard() {
   padding: 4px 6px 6px;
   border: 1px solid var(--mac-line) !important;
   border-top: 0 !important;
-  border-radius: 0 0 10px 10px;
+  border-radius: 0 0 var(--r-card) var(--r-card);
   background: var(--mac-surface) !important;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
@@ -163,7 +186,7 @@ function closeFromKeyboard() {
 }
 .mailbox-switcher:not(.is-compact) .mailbox-switch-trigger[aria-expanded='true'] {
   border-bottom-color: transparent;
-  border-radius: 10px 10px 0 0;
+  border-radius: var(--r-card) var(--r-card) 0 0;
   background: var(--mac-surface);
 }
 .mailbox-switcher:not(.is-compact) .mailbox-switch-trigger[aria-expanded='true']::after {
@@ -174,8 +197,6 @@ function closeFromKeyboard() {
   content: '';
 }
 .mailbox-switch-trigger { position: relative; transition: background-color var(--mac-dur-1) ease, border-radius var(--mac-dur-1) ease, padding var(--mac-slide-duration) var(--mac-slide-ease); }
-.mailbox-switch-trigger .disclosure-chevron { transition: transform var(--mac-dur-3) var(--mac-spring); }
-.mailbox-switch-trigger[aria-expanded='true'] .disclosure-chevron { transform: rotate(90deg); }
 /* 面板像卷帘一样从触发器下沿展开 */
 .mailbox-switcher :deep(.mailbox-switch-popover.el-fade-in-linear-enter-active),
 .mailbox-switcher :deep(.mailbox-switch-popover.el-fade-in-linear-leave-active) {
@@ -190,7 +211,7 @@ function closeFromKeyboard() {
 .mailbox-switcher.is-compact :deep(.mailbox-switch-popover.el-popper) {
   width: 232px;
   border-top: 1px solid var(--mac-line) !important;
-  border-radius: 10px;
+  border-radius: var(--r-card);
   box-shadow: var(--mac-shadow-pop) !important;
 }
 
@@ -205,14 +226,12 @@ function closeFromKeyboard() {
   background: transparent;
 }
 .is-compact .mailbox-switch-trigger:hover { background: var(--mac-hover); }
-.is-compact .mailbox-switch-icon { width: 30px; height: 30px; }
-.is-compact :is(.mailbox-switch-label, .disclosure-chevron) { display: none; }
+.is-compact :is(.mailbox-switch-label, .switch-indicator) { display: none; }
 @media (min-width: 1025px) {
   .mailbox-switcher, .mailbox-switcher.is-compact {
     height: 48px;
     margin-top: calc(var(--mail-titlebar-center) - var(--mail-sidebar-inset) - 24px);
     margin-bottom: 9px;
   }
-  .mailbox-switch-trigger { padding: 0; }
 }
 </style>

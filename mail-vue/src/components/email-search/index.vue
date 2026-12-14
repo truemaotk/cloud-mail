@@ -22,19 +22,19 @@
       <section v-if="visible" id="mail-search-filters" class="search-filters" :aria-label="t('mailSearchFilters')">
         <div class="search-filter-body">
         <div class="search-filter-title">{{ t('searchType') }}</div>
-        <el-segmented v-model="searchType" :options="searchOptions" :props="{ label: 'label', value: 'type' }" />
+        <el-segmented v-model="searchType" block :options="searchOptions" :props="{ label: 'label', value: 'type' }" />
         <div v-if="!hideDates" class="search-dates">
-          <label @click.capture="openDateFromInput($event, startPicker)">
+          <label>
             <span>{{ t('searchDateFrom') }}</span>
-            <el-date-picker ref="startPicker" v-model="startDate" type="date" :editable="false" :teleported="false" popper-class="mail-search-date-popper"
+            <el-date-picker v-model="startDate" type="date" format="YYYY-MM-DD" :teleported="false" popper-class="mail-search-date-popper"
                             placement="bottom-start" :fallback-placements="['bottom-start', 'bottom-end']"
-                            value-format="YYYY-MM-DD" :placeholder="t('searchStartDate')" />
+                            value-format="YYYY-MM-DD" :aria-label="t('searchDateFrom')" placeholder="YYYY-MM-DD" />
           </label>
-          <label @click.capture="openDateFromInput($event, endPicker)">
+          <label>
             <span>{{ t('searchDateTo') }}</span>
-            <el-date-picker ref="endPicker" v-model="endDate" type="date" :editable="false" :teleported="false" popper-class="mail-search-date-popper"
+            <el-date-picker v-model="endDate" type="date" format="YYYY-MM-DD" :teleported="false" popper-class="mail-search-date-popper"
                             placement="bottom-end" :fallback-placements="['bottom-end', 'bottom-start']"
-                            value-format="YYYY-MM-DD" :placeholder="t('searchEndDate')" :disabled-date="disableEndDate" />
+                            value-format="YYYY-MM-DD" :aria-label="t('searchDateTo')" placeholder="YYYY-MM-DD" :disabled-date="disableEndDate" />
           </label>
         </div>
         <div class="search-actions">
@@ -63,8 +63,6 @@ const { t } = useI18n()
 const searchRef = ref(null)
 const inputRef = ref(null)
 const filterButton = ref(null)
-const startPicker = ref(null)
-const endPicker = ref(null)
 const searchText = ref('')
 const searchType = ref('subject')
 const startDate = ref('')
@@ -96,11 +94,6 @@ watch(startDate, value => {
 function toggleFilters() {
   if (visible.value) closeFilters()
   else visible.value = true
-}
-
-function openDateFromInput(event, picker) {
-  // A readonly field may not receive focus when tapped in mobile WebKit.
-  if (event.target instanceof HTMLInputElement) picker?.handleOpen()
 }
 
 // Animate the panel's actual box so it unfolds from the search field. Release

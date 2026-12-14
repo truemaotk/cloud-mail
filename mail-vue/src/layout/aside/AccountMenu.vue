@@ -19,7 +19,7 @@
       <button
         ref="trigger"
         type="button"
-        class="profile-trigger"
+        class="profile-trigger sidebar-identity"
         :aria-label="$t('profileMenu')"
         :data-rail-label="compact ? $t('profileMenu') : undefined"
         :aria-expanded="open"
@@ -29,12 +29,14 @@
         @keydown.esc="closeFromKeyboard"
         @pointerdown="keyboardOpening = false"
       >
-        <span class="profile-avatar" aria-hidden="true"><NavigationIcon name="user-circle" :size="20" /></span>
-        <span class="profile-identity">
-          <strong>{{ user.name || user.email }}</strong>
-          <span>{{ user.email }}</span>
+        <span class="profile-avatar identity-symbol" aria-hidden="true">
+          <NavigationIcon name="user-circle" :size="23" />
         </span>
-        <NavigationIcon class="profile-chevron" name="chevron" :size="15" />
+        <span class="profile-identity">
+          <strong>{{ currentName }}</strong>
+          <span>{{ currentAddress }}</span>
+        </span>
+        <NavigationIcon class="profile-more" name="more" :size="16" />
       </button>
 
       <template #content>
@@ -80,6 +82,7 @@ const userStore = useUserStore()
 const user = computed(() => userStore.user)
 const accountStore = useAccountStore()
 const currentAddress = computed(() => accountStore.currentAccount?.email || user.value.email || '')
+const currentName = computed(() => accountStore.currentAccount?.name || currentAddress.value.split('@')[0] || user.value.name || '')
 const trigger = ref(null)
 const { width: triggerWidth } = useElementSize(trigger, undefined, { box: 'border-box' })
 const copyButton = ref(null)
@@ -137,13 +140,12 @@ function clickLogout() {
   margin: 8px 12px 12px;
 }
 
-
 .account-menu :deep(.mail-profile-popper.el-popper) {
   max-width: calc(100vw - 24px);
   padding: 0;
   border: 1px solid var(--mac-line) !important;
   border-bottom: 0 !important;
-  border-radius: 10px 10px 0 0;
+  border-radius: var(--r-card) var(--r-card) 0 0;
   background: var(--mac-surface) !important;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
@@ -162,7 +164,7 @@ function clickLogout() {
 }
 
 .account-menu.is-compact { margin-inline: 12px; }
-.is-compact :deep(.mail-profile-popper.el-popper) { border-bottom: 1px solid var(--mac-line) !important; border-radius: 10px; box-shadow: var(--mac-shadow-pop) !important; }
+.is-compact :deep(.mail-profile-popper.el-popper) { border-bottom: 1px solid var(--mac-line) !important; border-radius: var(--r-card); box-shadow: var(--mac-shadow-pop) !important; }
 .is-compact .profile-trigger {
   grid-template-columns: 1fr;
   justify-items: center;
@@ -173,21 +175,15 @@ function clickLogout() {
   background: transparent;
 }
 .is-compact .profile-trigger:hover { background: var(--mac-hover); }
-.is-compact .profile-avatar { width: 30px; height: 30px; }
-.is-compact :is(.profile-identity, .profile-chevron) { display: none; }
+.is-compact :is(.profile-identity, .profile-more) { display: none; }
 
 .profile-trigger {
   display: grid;
-  grid-template-columns: 36px minmax(0, 1fr) var(--rail-trailing-width);
-  align-items: center;
-  gap: 8px;
   width: 100%;
   min-height: 48px;
-  padding: 6px 8px 6px 6px;
-  padding-inline-end: var(--rail-trailing-inset);
   border: 0;
   box-shadow: inset 0 0 0 1px var(--mac-line);
-  border-radius: 10px;
+  border-radius: var(--r-card);
   background: var(--mac-surface);
   color: var(--mac-text);
   cursor: pointer;
@@ -210,25 +206,7 @@ function clickLogout() {
 }
 
 .account-menu:not(.is-compact) .profile-trigger[aria-expanded='true'] {
-  border-radius: 0 0 10px 10px;
-}
-
-/* 账户头像：图标库的圆形用户图标，与左上角方形邮箱图标区分 */
-.profile-avatar {
-  display: grid;
-  justify-self: center;
-  width: 34px;
-  height: 34px;
-  place-items: center;
-  border: 1px solid var(--mac-line);
-  border-radius: 8px;
-  background: var(--mac-chrome);
-  color: var(--mac-text-2);
-  --mail-icon-weight: 1.75;
-}
-.account-menu:not(.is-compact) .profile-avatar {
-  background: transparent;
-  border-color: transparent;
+  border-radius: 0 0 var(--r-card) var(--r-card);
 }
 
 .profile-identity {
@@ -256,16 +234,9 @@ function clickLogout() {
   color: var(--mac-text-2);
 }
 
-.profile-chevron {
+.profile-more {
   justify-self: center;
-  width: 14px;
-  height: 14px;
   color: var(--mac-text-2);
-  transition: transform var(--mac-dur-3) var(--mac-spring);
-}
-
-.profile-trigger[aria-expanded='true'] .profile-chevron {
-  transform: rotate(-90deg);
 }
 
 .profile-panel {
@@ -322,8 +293,6 @@ function clickLogout() {
 
 @media (min-width: 1025px) {
   .account-menu, .account-menu.is-compact { display: flex; align-items: center; height: 48px; margin-bottom: 12px; }
-  .profile-trigger { padding: 0; }
-  .profile-avatar { justify-self: center; }
 }
 
 

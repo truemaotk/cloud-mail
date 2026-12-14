@@ -1,3 +1,5 @@
+import domainService from './domain-service';
+import { ensureReceiptTables, resendReceipt } from '../entity/resend-receipt';
 import orm from '../entity/orm';
 import email from '../entity/email';
 import { emailListColumns, emailBriefColumns, EMAIL_LIST_TEXT_LEN } from '../lib/email-list-columns';
@@ -419,6 +421,13 @@ const emailService = {
 			const domain = '@' + emailUtils.getDomain(email);
 			return domainList.includes(domain);
 		});
+		if (allInternal) {
+			const domains = await domainService.domains(c.env);
+			if (envelopeRecipients.some(address => domains.some(domain =>
+				domain.name === emailUtils.getDomain(address) && !domain.receive_enabled))) {
+				throw new BizError('收件域名已暂停收信 / Receiving is disabled for a recipient domain', 403);
+			}
+		}
 
 		if (c.env.admin !== userRow.email) {
 
@@ -468,8 +477,8 @@ const emailService = {
 		}
 
 		const domain = emailUtils.getDomain(accountRow.email);
-		const resendToken = resendTokens[domain];
-		const useCloudflareEmail = !!c.env.email;
+		const sender = await domainService.sender(c.env, domain, resendTokens[domain]);
+		const { resendToken, useCloudflareEmail } = sender;
 
 		//如果接收方存在站外邮箱，又没有发信服务
 		if (!useCloudflareEmail && !resendToken && !allInternal) {
@@ -518,6 +527,9 @@ const emailService = {
 
 		const reserved = envelopeRecipients.length;
 		const quotaDay = await dailySendQuota.reserve(c.env, reserved);
+        let domainReservation;
+        try { domainReservation = await domainService.reserve(c.env, sender, reserved, !allInternal); }
+        catch (error) { await dailySendQuota.settle(c.env, quotaDay, reserved, 0); throw error; }
 		let accepted = 0;
 
 		// sendParams 用于渠道请求，saveParams 保留保存记录所需的账号、权限和附件数据。
@@ -525,6 +537,7 @@ const emailService = {
 			separate, allInternal, useCloudflareEmail, resendToken, sendParams,
 			recordAccepted: recipients => { accepted += recipients.length + cc.length + bcc.length; },
 			saveParams: {
+				resendAccount: !allInternal && !useCloudflareEmail ? sender.providerId : null,
 				accountId, userId, name, subject, text, html, cc, bcc,
 				sendEmail: accountRow.email,
 				messageId: emailRow.messageId,
@@ -533,7 +546,7 @@ const emailService = {
 			}
 		};
 
-		// 全部站内收件人走本地投递；存在站外收件人时优先 CF，其次 Resend。
+		// 全部站内收件人走本地投递；存在站外收件人时使用发件域名指定的渠道。
 		let deliveries;
 		if (allInternal) {
 			deliveries = this.sendInternal(c, context);
@@ -558,6 +571,9 @@ const emailService = {
 			}
 		} finally {
 			// A quota write failure must not turn a delivered email into a retry.
+            await domainService.settle(c.env, domainReservation, accepted).catch(error => {
+                console.error('Could not settle domain send quota', error);
+            });
 			await dailySendQuota.settle(c.env, quotaDay, reserved, accepted).catch(error => {
 				console.error('Could not settle daily send quota', error);
 			});
@@ -619,6 +635,7 @@ const emailService = {
 
 	// Resend 分开发送一次最多提交 100 封独立邮件，普通发送仍调用单封接口。
 	async *sendResend(c, { separate, resendToken, sendParams, saveParams, recordAccepted }) {
+		if (saveParams.resendAccount) await ensureReceiptTables(c.env.db);
 		if (separate && sendParams.receiveEmail.length > 100) {
 			throw new BizError(t('resendRecipientLimit'));
 		}
@@ -686,7 +703,20 @@ const emailService = {
 			await userService.incrUserSendCount(c, recipientCount, userId);
 		}
 
-		const emailResult = await orm(c).insert(email).values(emailData).returning().get();
+		const db = orm(c);
+		const insert = db.insert(email).values(emailData).returning();
+		let emailResult;
+		if (params.resendAccount && providerId) {
+			const domain = emailUtils.getDomain(sendEmail);
+			const [rows] = await db.batch([insert, db.insert(resendReceipt).values({
+				emailId: sql`(SELECT email_id FROM email WHERE resend_email_id=${providerId} AND send_email=${sendEmail} AND type=1 ORDER BY email_id DESC LIMIT 1)`,
+				account: params.resendAccount,
+				trackOpens: sql`EXISTS (SELECT 1 FROM resend_open_domain WHERE domain=${domain})`,
+			})]);
+			emailResult = rows[0];
+		} else {
+			emailResult = await insert.get();
+		}
 
 		if (imageDataList.length > 0) {
 			await attService.saveArticleAtt(c, imageDataList, userId, accountId, emailResult.emailId);
@@ -919,6 +949,7 @@ const emailService = {
 
 		// 合并精确匹配和基础地址匹配的账号用于权限查询
 		const allAccounts = [...accountList, ...baseAccounts];
+		const catchAllCache = {};
 
 		//查询所有收件人权限身份
 		const userIds = allAccounts.map(accountRow => accountRow.userId);
@@ -946,6 +977,10 @@ const emailService = {
 				accountRow = allAccounts.find(accountRow => accountRow.email.toLowerCase() === baseEmail.toLowerCase());
 			}
 
+			if (!accountRow) {
+				accountRow = await accountService.catchAllMailbox(c, email, noRecipient, catchAllCache);
+			}
+
 			//如果收件人存在就把邮件信息改成收件人的
 			if (accountRow) {
 
@@ -955,12 +990,9 @@ const emailService = {
 				emailValues.type = emailConst.type.RECEIVE;
 				emailValues.status = emailConst.status.RECEIVE;
 
-				const roleRow = roleList.find(roleRow => roleRow.userId === accountRow.userId);
-
-				let { banEmail, availDomain } = roleRow;
-
 				//如果收件人没有这个域名的使用权限和有邮件拦截，就把邮件改为拒收状态
-				if (email !== c.env.admin) {
+				if (accountRow.email !== c.env.admin) {
+					const { banEmail, availDomain } = roleList.find(roleRow => roleRow.userId === accountRow.userId);
 
 					if (!roleService.hasAvailDomainPerm(availDomain, email)) {
 						emailValues.status = emailConst.status.BOUNCED;
@@ -1179,14 +1211,6 @@ const emailService = {
 	async physicsDeleteUserIds(c, userIds) {
 		await attService.removeByUserIds(c, userIds);
 		await orm(c).delete(email).where(inArray(email.userId, userIds)).run();
-	},
-
-	updateEmailStatus(c, params) {
-		const { status, resendEmailId, message } = params;
-		return orm(c).update(email).set({
-			status: status,
-			message: message
-		}).where(eq(email.resendEmailId, resendEmailId)).returning().get();
 	},
 
 	async selectUserEmailCountList(c, userIds, type, del = isDel.NORMAL) {

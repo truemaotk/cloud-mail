@@ -8,10 +8,10 @@
         </div>
         <div class="analysis-toolbar">
           <form class="analysis-date-filter" :aria-label="t('analysisDateFilter')" @submit.prevent="applyDates">
-            <el-date-picker v-model="startDate" type="date" :editable="false" size="small"
+            <el-date-picker v-model="startDate" type="date" format="YYYY-MM-DD" size="small"
                             value-format="YYYY-MM-DD" popper-class="mail-search-date-popper"
                             :placeholder="t('searchStartDate')" :aria-label="t('searchStartDate')" @change="onStartDateChange" />
-            <el-date-picker v-model="endDate" type="date" :editable="false" size="small"
+            <el-date-picker v-model="endDate" type="date" format="YYYY-MM-DD" size="small"
                             value-format="YYYY-MM-DD" popper-class="mail-search-date-popper"
                             :placeholder="t('searchEndDate')" :aria-label="t('searchEndDate')" :disabled-date="disableEndDate" />
             <el-button native-type="submit" size="small" :disabled="loading || !validDateRange">{{ t('analysisApplyDates') }}</el-button>
@@ -456,7 +456,7 @@ onBeforeUnmount(() => {
 .analysis-metric {
   display: grid;
   align-content: start;
-  padding: 12px 14px 11px;
+  padding: clamp(12px, 1.3vw, 18px);
 }
 
 .metric-heading h3 {
@@ -517,7 +517,7 @@ onBeforeUnmount(() => {
 
 .analysis-charts {
   display: grid;
-  grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.618fr) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
   grid-template-areas: "mail quota" "users quota";
   gap: var(--mail-shell-gutter);
