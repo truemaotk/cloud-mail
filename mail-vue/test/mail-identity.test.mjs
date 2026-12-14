@@ -94,6 +94,38 @@ test('show actual envelope for a mailing-list or blind-copy delivery', () => {
 	assert.ok(shown.includes(email.value.toEmail), 'Displayed: ' + shown);
 });
 
+function receiptView(receipt) {
+	const code = source('views/content', 'const receiptEvents =', 'const recipientShort =');
+	return runInNewContext(code + '\n;({ events: receiptEvents.value, hint: receiptEvents.value.length && receiptHint.value })', {
+		email: { value: { receipt, createTime: '2026-12-14 10:59:58' } },
+		computed: (fn) => ({ get value() { return fn(); } }),
+		tzDayjs: (time) => ({ format: (fmt) => fmt === 'HH:mm:ss' ? time.slice(11) : time.slice(0, fmt.length) }),
+	});
+}
+test('delivery alone does not imply a read or an open', () => {
+	const { events, hint } = receiptView({ deliveredAt: '2026-12-14 11:00:03', trackOpens: 1 });
+	assert.equal(events[0].label, 'receiptDelivered');
+	assert.equal(events[0].short, '11:00:03');
+	assert.equal(events[1].label, 'receiptNoOpen');
+	assert.equal(events[1].time, undefined);
+	assert.equal(hint, 'receiptNoOpenHint');
+});
+test('disabled tracking differs from pending events and messages without provider data', () => {
+	const { events, hint } = receiptView({ trackOpens: 0 });
+	assert.equal(events[0].icon, 'mail-delay');
+	assert.equal(events[1].label, 'receiptTrackingOff');
+	assert.equal(hint, 'receiptOffHint');
+	assert.equal(receiptView({ trackOpens: null }).events.length, 0);
+	assert.equal(receiptView(null).events.length, 0);
+});
+test('show the date for a later open, even if delivery has not been reported yet', () => {
+	const openedAt = '2026-12-15 10:05:23';
+	const { events, hint } = receiptView({ trackOpens: 1, openedAt });
+	assert.equal(events[0].label, 'receiptNoDelivery');
+	assert.equal(events[1].label, 'receiptOpened');
+	assert.equal(events[1].short, openedAt);
+	assert.equal(hint, 'receiptOpenHint');
+});
 test('reply to a sent message uses the original mailbox and recipient', () => {
 	const result = reply(a, { ...sample, type: 1, sendEmail: b.email, toEmail: 'client@example.test' });
 	assert.equal(result.receiveEmail[0], 'client@example.test');

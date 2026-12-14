@@ -90,21 +90,26 @@
             <el-alert v-if="email.status === 3" :closable="false" :title="toMessage(email.message)" class="email-msg" type="error" show-icon />
             <el-alert v-if="email.status === 4" :closable="false" :title="$t('complained')" class="email-msg" type="warning" show-icon />
             <el-alert v-if="email.status === 5" :closable="false" :title="$t('delayed')" class="email-msg" type="warning" show-icon />
-            <section v-if="email.receipt" class="send-receipt" :aria-label="$t('receiptTitle')">
-              <div class="receipt-heading">
-                <strong>{{ $t('receiptTitle') }}</strong>
-                <ToolbarButton icon="refresh" :busy="receiptBusy" :label="$t('receiptRefresh')" @click="emit('refresh-receipt')" />
-              </div>
-              <dl class="receipt-events" aria-live="polite">
-                <div v-for="event in receiptEvents" :key="event.icon" :class="{ confirmed: event.time }">
-                  <NavigationIcon :name="event.icon" :size="16" />
-                  <dt>{{ $t(event.label) }}</dt>
-                  <dd v-if="event.time"><time :datetime="event.time">{{ tzDayjs(event.time).format('YYYY-MM-DD HH:mm:ss') }}</time></dd>
+            <section v-if="receiptEvents.length" class="send-receipt" :aria-label="$t('receiptTitle')">
+              <details :key="email.emailId">
+                <summary>
+                  <span class="receipt-events" :class="{ 'with-date': receiptEvents.some(event => event.time && !event.sameDay) }" aria-live="polite">
+                    <span v-for="event in receiptEvents" :key="event.icon" class="receipt-event" :class="{ confirmed: event.time }">
+                      <NavigationIcon :name="event.icon" :size="15" />
+                      <span>{{ $t(event.label) }}</span>
+                      <time v-if="event.time" :datetime="event.time" :title="event.full">
+                        <span v-if="event.sameDay" class="receipt-day">{{ event.date + ' ' }}</span>{{ event.short }}
+                      </time>
+                    </span>
+                  </span>
+                  <NavigationIcon name="chevron" class="receipt-chevron" :size="14" />
+                </summary>
+                <div class="receipt-notes">
+                  <p>{{ $t(receiptHint) }}</p>
+                  <p v-if="multipleRecipients">{{ $t('receiptMultiple') }}</p>
                 </div>
-              </dl>
-              <p v-if="email.receipt.openedAt">{{ $t('receiptOpenHint') }}</p>
-              <p v-else-if="email.receipt.trackOpens === 0">{{ $t('receiptTrackingOff') }}</p>
-              <p v-if="multipleRecipients">{{ $t('receiptMultiple') }}</p>
+              </details>
+              <ToolbarButton v-if="embedded" icon="refresh" :busy="receiptBusy" :label="$t('receiptRefresh')" @click="emit('refresh-receipt')" />
             </section>
           </header>
           <div class="reader-body">
@@ -239,11 +244,26 @@ const multipleRecipients = computed(() => [email.value.recipient, email.value.cc
   .flatMap(list => addresses(list).split('、')).filter(Boolean).length > 1)
 const receiptEvents = computed(() => {
   const receipt = email.value.receipt
-  if (!receipt) return []
+  if (!receipt || (receipt.trackOpens == null && !receipt.deliveredAt && !receipt.openedAt)) return []
+  const { deliveredAt, openedAt, trackOpens } = receipt
+  const sentDate = email.value.createTime && tzDayjs(email.value.createTime).format('YYYY-MM-DD')
+  function event(icon, label, time) {
+    if (!time) return { icon, label }
+    const local = tzDayjs(time)
+    const date = local.format('YYYY-MM-DD')
+    const full = local.format('YYYY-MM-DD HH:mm:ss')
+    const sameDay = date === sentDate
+    return { icon, label, time, date, full, sameDay, short: sameDay ? local.format('HH:mm:ss') : full }
+  }
   return [
-    { icon: 'mail-delivered', label: receipt.deliveredAt ? 'receiptDelivered' : 'receiptNoDelivery', time: receipt.deliveredAt },
-    { icon: 'eye', label: receipt.openedAt ? 'receiptOpened' : 'receiptUnknown', time: receipt.openedAt },
+    deliveredAt ? event('mail-delivered', 'receiptDelivered', deliveredAt) : event('mail-delay', 'receiptNoDelivery'),
+    event('eye', openedAt ? 'receiptOpened' : trackOpens === 0 ? 'receiptTrackingOff' : 'receiptNoOpen', openedAt),
   ]
+})
+const receiptHint = computed(() => {
+  const receipt = email.value.receipt
+  if (receipt.openedAt) return 'receiptOpenHint'
+  return receipt.trackOpens === 0 ? 'receiptOffHint' : 'receiptNoOpenHint'
 })
 const recipientShort = computed(() => {
   if (deliveryAddress.value && deliveryAddress.value !== recipientAddresses.value) return deliveryAddress.value
@@ -498,24 +518,65 @@ const handleDelete = () => {
   margin-block-end: 20px;
 }
 .send-receipt {
-  margin-top: 14px;
-  width: auto;
-  max-inline-size: 28rem;
-  padding: 8px 12px 10px;
+  container: receipt / inline-size;
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  margin-top: 12px;
+  max-inline-size: 26rem;
+  padding: 3px 4px;
   border: 1px solid var(--mac-line);
-  border-radius: var(--mail-radius-control);
-  background: var(--mac-chrome);
+  border-radius: var(--mail-radius-control, 10px);
+  background: color-mix(in srgb, var(--mac-chrome) 70%, transparent);
+  color: var(--mac-text-2);
   font-size: 12px;
+  line-height: 1.5;
 }
-.receipt-heading, .receipt-events { display: flex; align-items: center; gap: 8px 20px; }
-.receipt-heading { justify-content: space-between; margin-bottom: 4px; }
-.receipt-heading :deep(.toolbar-button) { width: 28px; height: 28px; }
-.receipt-events { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10.25rem), 1fr)); align-items: start; margin: 0; }
-.receipt-events > div { display: grid; grid-template-columns: 16px 1fr; gap: 2px 7px; align-items: center; color: var(--mac-text-2); }
-.receipt-events .confirmed { color: var(--mac-text); }
-.receipt-events .confirmed svg { color: var(--mac-accent-ink); }
-.receipt-events dd { grid-column: 2; margin: 0; font-variant-numeric: tabular-nums; color: var(--mac-text-2); }
-.send-receipt p { margin-top: 6px; color: var(--mac-text-2); line-height: 1.5; }
+.send-receipt details { flex: 1; min-width: 0; }
+.send-receipt summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 32px;
+  padding: 5px 6px 5px 8px;
+  border-radius: 7px;
+  cursor: pointer;
+  list-style: none;
+}
+.send-receipt summary::-webkit-details-marker { display: none; }
+.send-receipt summary:hover { background: color-mix(in srgb, var(--mac-text) 5%, transparent); }
+.send-receipt summary:focus-visible { outline: 2px solid color-mix(in srgb, var(--mac-accent-ink) 55%, transparent); }
+.send-receipt svg { flex-shrink: 0; }
+.send-receipt :deep(.toolbar-button) { width: 32px; height: 32px; }
+.receipt-chevron { transform: rotate(90deg); }
+.send-receipt details[open] .receipt-chevron { transform: rotate(-90deg); }
+.receipt-events, .receipt-event { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; }
+.receipt-events { column-gap: 22px; }
+.receipt-event { position: relative; }
+.receipt-event + .receipt-event::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: -11px;
+  height: 12px;
+  border-inline-start: 1px solid var(--mac-line);
+}
+.receipt-event.confirmed { color: var(--mac-text); font-weight: 500; }
+.receipt-event.confirmed svg { color: var(--mac-accent-ink); }
+.receipt-event time { font-variant-numeric: tabular-nums; color: var(--mac-text-2); font-weight: 400; white-space: nowrap; }
+.send-receipt details:not([open]) .receipt-day { display: none; }
+.receipt-notes { margin: 4px 8px 6px; padding-top: 8px; border-top: 1px solid var(--mac-line); }
+.receipt-notes p { margin: 0; text-wrap: pretty; }
+.receipt-notes p + p { margin-top: 4px; }
+.send-receipt details[open] .receipt-events, .receipt-events.with-date { flex-direction: column; align-items: stretch; }
+.send-receipt details[open] .receipt-event::before, .receipt-events.with-date .receipt-event::before { display: none; }
+.send-receipt details[open] time, .receipt-events.with-date time { margin-inline-start: auto; padding-left: 6px; }
+.send-receipt details[open] + :deep(.toolbar-button), .send-receipt details:has(.with-date) + :deep(.toolbar-button) { margin-top: 9px; }
+@container receipt (max-width: 370px) {
+  .receipt-events { flex-direction: column; align-items: stretch; }
+  .receipt-event + .receipt-event::before { display: none; }
+  .send-receipt :deep(.toolbar-button) { margin-top: 9px; }
+}
 .email-title {
   flex: 0 1 auto;
   min-width: 0;
