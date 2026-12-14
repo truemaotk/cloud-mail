@@ -4,7 +4,7 @@ import orm from '../entity/orm';
 import email from '../entity/email';
 import { emailListColumns, emailBriefColumns, EMAIL_LIST_TEXT_LEN } from '../lib/email-list-columns';
 import { attConst, emailConst, isDel, settingConst } from '../const/entity-const';
-import { and, desc, eq, gt, inArray, isNull, notInArray, lt, count, asc, sql, ne, or, like, lte, gte } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNull, notInArray, lt, count, asc, sql, ne, or, lte, gte } from 'drizzle-orm';
 import { star } from '../entity/star';
 import settingService from './setting-service';
 import accountService from './account-service';
@@ -13,6 +13,8 @@ import emailUtils from '../utils/email-utils';
 import fileUtils from '../utils/file-utils';
 import { Resend } from 'resend';
 import attService from './att-service';
+import { repairInboundAttachments } from './inbound-attachments';
+import { submissionKey, submitOnce } from './resend-submission';
 import { parseHTML } from 'linkedom';
 import userService from './user-service';
 import roleService from './role-service';
@@ -30,6 +32,27 @@ import chatBotService from './chat-bot-service';
 import forwardMime from '../utils/forward-mime';
 import { ensureMailboxMessageState, inNormalFolder, mailboxMessageState } from '../entity/mailbox-message-state';
 import verifyUtils from '../utils/verify-utils';
+
+function literalPattern(text, mode = 'include') {
+	const escaped = String(text).replace(/[!%_]/g, '!$&');
+	if (mode === 'include') return '%' + escaped + '%';
+	return mode === 'left' ? escaped + '%' : escaped;
+}
+
+function matchesAddress(pattern) {
+	// Older imports can have an empty or malformed To header.
+	return or(
+		sql`${email.toEmail} LIKE ${pattern} ESCAPE '!'`,
+		sql`EXISTS (SELECT 1 FROM json_each(
+			CASE WHEN json_valid(${email.recipient}) THEN ${email.recipient} ELSE '[]' END
+		) AS dest WHERE (CASE WHEN dest.type = 'object'
+			THEN json_extract(dest.value, '$.address') ELSE dest.value END) LIKE ${pattern} ESCAPE '!')`
+	);
+}
+
+function normalizeDomain(address) {
+	return address.replace(/@[^@]+$/, domain => domain.toLowerCase());
+}
 
 const emailService = {
 
@@ -257,31 +280,31 @@ const emailService = {
 		}
 
 		if (text?.trim() && searchType) {
-			const searchText = `%${text.trim()}%`;
+			const searchText = literalPattern(text.trim());
 
 			if (searchType === 'subject') {
-				conditions.push(sql`${email.subject} COLLATE NOCASE LIKE ${searchText}`);
+				conditions.push(sql`${email.subject} LIKE ${searchText} ESCAPE '!'`);
 			}
 
 			if (searchType === 'content') {
 				conditions.push(
 					or(
-						sql`${email.text} COLLATE NOCASE LIKE ${searchText}`,
-						sql`${email.content} COLLATE NOCASE LIKE ${searchText}`,
+						sql`${email.text} LIKE ${searchText} ESCAPE '!'`,
+						sql`${email.content} LIKE ${searchText} ESCAPE '!'`,
 					)
 				);
 			}
 
 			if (searchType === 'sender') {
-				conditions.push(sql`${email.name} COLLATE NOCASE LIKE ${searchText}`);
+				conditions.push(sql`${email.name} LIKE ${searchText} ESCAPE '!'`);
 			}
 
 			if (searchType === 'senderAddress') {
-				conditions.push(sql`${email.sendEmail} COLLATE NOCASE LIKE ${searchText}`);
+				conditions.push(sql`${email.sendEmail} LIKE ${searchText} ESCAPE '!'`);
 			}
 
 			if (searchType === 'recipientAddress') {
-				conditions.push(sql`${email.toEmail} COLLATE NOCASE LIKE ${searchText}`);
+				conditions.push(matchesAddress(searchText));
 			}
 		}
 
@@ -316,24 +339,24 @@ const emailService = {
 		}
 
 		if (userEmail) {
-			conditions.push(sql`${user.email} COLLATE NOCASE LIKE ${userEmail + '%'}`);
+			conditions.push(sql`${user.email} LIKE ${literalPattern(userEmail, 'left')} ESCAPE '!'`);
 		}
 
 		if (accountEmail) {
 			conditions.push(
 				or(
-					sql`${email.toEmail} COLLATE NOCASE LIKE ${accountEmail + '%'}`,
-					sql`${email.sendEmail} COLLATE NOCASE LIKE ${accountEmail + '%'}`,
+					matchesAddress(literalPattern(accountEmail, 'left')),
+					sql`${email.sendEmail} LIKE ${literalPattern(accountEmail, 'left')} ESCAPE '!'`,
 				)
 			);
 		}
 
 		if (name) {
-			conditions.push(sql`${email.name} COLLATE NOCASE LIKE ${name + '%'}`);
+			conditions.push(sql`${email.name} LIKE ${literalPattern(name, 'left')} ESCAPE '!'`);
 		}
 
 		if (subject) {
-			conditions.push(sql`${email.subject} COLLATE NOCASE LIKE ${subject + '%'}`);
+			conditions.push(sql`${email.subject} LIKE ${literalPattern(subject, 'left')} ESCAPE '!'`);
 		}
 
 		if (withCursor && emailId) {
@@ -385,12 +408,13 @@ const emailService = {
 			attachments = [] //附件
 		} = params;
 		const separate = params.manyType === 'divide';
+		receiveEmail = receiveEmail.map(normalizeDomain);
 		const seen = new Set(receiveEmail.map(address => address.toLowerCase()));
 		function normalizeCopies(values = []) {
 			if (!Array.isArray(values) || values.some(address => typeof address !== 'string' || !verifyUtils.isEmail(address))) {
 				throw new BizError(t('workspaceInvalidCopyAddress'), 400);
 			}
-			return values.filter(address => {
+			return values.map(normalizeDomain).filter(address => {
 				const key = address.toLowerCase();
 				if (seen.has(key)) return false;
 				seen.add(key);
@@ -404,9 +428,7 @@ const emailService = {
 			throw new BizError(t('workspaceCopyLimit'), 400);
 		}
 
-		const { resendTokens, r2Domain, send, domainList } = await settingService.query(c);
-
-		let { imageDataList, html } = await attService.toImageUrlHtml(c, content);
+		const { resendTokens, r2Domain, send, receive, domainList } = await settingService.query(c);
 
 		//判断是否关闭发件功能
 		if (send === settingConst.send.CLOSE) {
@@ -422,6 +444,9 @@ const emailService = {
 			return domainList.includes(domain);
 		});
 		if (allInternal) {
+			if (receive === settingConst.receive.CLOSE) {
+				throw new BizError('本站已暂停收信 / Receiving is disabled for this site', 403);
+			}
 			const domains = await domainService.domains(c.env);
 			if (envelopeRecipients.some(address => domains.some(domain =>
 				domain.name === emailUtils.getDomain(address) && !domain.receive_enabled))) {
@@ -505,7 +530,10 @@ const emailService = {
 
 		}
 
+		const idempotencyKey = !allInternal && !useCloudflareEmail ? await submissionKey(userId, params) : undefined;
+		const { imageDataList, html } = await attService.toImageUrlHtml(c, content, idempotencyKey);
 		const sendParams = {
+			idempotencyKey,
 			name,
 			accountEmail: accountRow.email,
 			receiveEmail,
@@ -525,17 +553,9 @@ const emailService = {
 			throw new BizError(t('attLimit'));
 		}
 
-		const reserved = envelopeRecipients.length;
-		const quotaDay = await dailySendQuota.reserve(c.env, reserved);
-        let domainReservation;
-        try { domainReservation = await domainService.reserve(c.env, sender, reserved, !allInternal); }
-        catch (error) { await dailySendQuota.settle(c.env, quotaDay, reserved, 0); throw error; }
-		let accepted = 0;
-
 		// sendParams 用于渠道请求，saveParams 保留保存记录所需的账号、权限和附件数据。
 		const context = {
 			separate, allInternal, useCloudflareEmail, resendToken, sendParams,
-			recordAccepted: recipients => { accepted += recipients.length + cc.length + bcc.length; },
 			saveParams: {
 				resendAccount: !allInternal && !useCloudflareEmail ? sender.providerId : null,
 				accountId, userId, name, subject, text, html, cc, bcc,
@@ -544,6 +564,25 @@ const emailService = {
 				sendType, useCloudflareEmail, roleRow, r2Domain,
 				imageDataList, attachments
 			}
+		};
+
+		return submitOnce(c.env.db, idempotencyKey, sendParams, separate,
+			() => this.deliver(c, context, sender, envelopeRecipients.length));
+	},
+
+	async deliver(c, context, sender, reserved) {
+		const { sendParams, allInternal, useCloudflareEmail, separate } = context;
+		const quotaDay = await dailySendQuota.reserve(c.env, reserved);
+		let domainReservation;
+		try {
+			domainReservation = await domainService.reserve(c.env, sender, reserved, !allInternal);
+		} catch (error) {
+			await dailySendQuota.settle(c.env, quotaDay, reserved, 0);
+			throw error;
+		}
+		let accepted = 0;
+		context.recordAccepted = recipients => {
+			accepted += recipients.length + sendParams.cc.length + sendParams.bcc.length;
 		};
 
 		// 全部站内收件人走本地投递；存在站外收件人时使用发件域名指定的渠道。
@@ -626,8 +665,8 @@ const emailService = {
 				return;
 			}
 			recordAccepted(receiveEmail);
-			const emailResult = await this.saveSentEmail(c, {
-				...saveParams, receiveEmail, providerId: result.data.id
+			const emailResult = await this.archiveAccepted(c, {
+				...saveParams, receiveEmail, providerId: result.data?.id
 			});
 			yield { emails: [emailResult] };
 		}
@@ -661,16 +700,31 @@ const emailService = {
 		// 严格校验模式下，批量返回的邮件 ID 按提交顺序对应各收件人。
 		const items = separate
 			? sendParams.receiveEmail.map((address, index) => ({
-				receiveEmail: [address], id: result.data.data[index].id
+				receiveEmail: [address], id: result.data?.data?.[index]?.id
 			}))
 			: [{ receiveEmail: sendParams.receiveEmail, id: result.data?.id }];
 		const emails = [];
 		for (const item of items) {
-			emails.push(await this.saveSentEmail(c, {
+			emails.push(await this.archiveAccepted(c, {
 				...saveParams, receiveEmail: item.receiveEmail, providerId: item.id
 			}));
 		}
 		yield { emails };
+	},
+
+	async archiveAccepted(c, params) {
+		try {
+			return await this.saveSentEmail(c, params);
+		} catch {
+			// Provider acceptance is final even if D1 or object storage is down.
+			console.error('Could not archive accepted message');
+			const { receiveEmail, subject, useCloudflareEmail } = params;
+			return {
+				archiveWarning: true, subject, toEmail: receiveEmail[0],
+				status: useCloudflareEmail ? emailConst.status.DELIVERED : emailConst.status.SENT,
+				recipient: JSON.stringify(receiveEmail.map(address => ({ address, name: '' })))
+			};
+		}
 	},
 
 	// 三个渠道共用的发件记录保存：恢复正文图片 URL、保存附件并更新发送计数。
@@ -718,12 +772,19 @@ const emailService = {
 			emailResult = await insert.get();
 		}
 
-		if (imageDataList.length > 0) {
-			await attService.saveArticleAtt(c, imageDataList, userId, accountId, emailResult.emailId);
-		}
-
-		if (attachments?.length > 0) {
-			await attService.saveSendAtt(c, attachments, userId, accountId, emailResult.emailId);
+		try {
+			if (imageDataList.length > 0) {
+				await attService.saveArticleAtt(c, imageDataList, userId, accountId, emailResult.emailId);
+			}
+			if (attachments?.length > 0) {
+				await attService.saveSendAtt(c, attachments, userId, accountId, emailResult.emailId);
+			}
+		} catch (error) {
+			if (!providerId) throw error;
+			emailResult.archiveWarning = true;
+			emailResult.message = JSON.stringify({ attachmentWarning: true });
+			await db.update(email).set({ message: emailResult.message })
+				.where(eq(email.emailId, emailResult.emailId)).run();
 		}
 
 		const attList = await attService.selectByEmailIds(c, [emailResult.emailId]);
@@ -749,7 +810,7 @@ const emailService = {
 		}
 		return resend.batch.send(params.receiveEmail.map(address => ({
 			...sendForm, to: [address]
-		})), { batchValidation: 'strict' });
+		})), { batchValidation: 'strict', idempotencyKey: params.idempotencyKey });
 	},
 
 	async sendByCloudflareEmail(c, params) {
@@ -811,7 +872,7 @@ const emailService = {
 			};
 		}
 
-		return await resend.emails.send(sendForm);
+		return await resend.emails.send(sendForm, { idempotencyKey: params.idempotencyKey });
 	},
 
 	async toCloudflareAttachments(attachments) {
@@ -977,9 +1038,8 @@ const emailService = {
 				accountRow = allAccounts.find(accountRow => accountRow.email.toLowerCase() === baseEmail.toLowerCase());
 			}
 
-			if (!accountRow) {
-				accountRow = await accountService.catchAllMailbox(c, email, noRecipient, catchAllCache);
-			}
+			const removed = accountRow?.isDel === isDel.DELETE;
+			accountRow = await accountService.deliveryMailbox(c, accountRow, email, noRecipient, catchAllCache);
 
 			//如果收件人存在就把邮件信息改成收件人的
 			if (accountRow) {
@@ -1015,7 +1075,7 @@ const emailService = {
 				emailValues.status = emailConst.status.NOONE;
 
 				//如果无人收件关闭改为拒收
-				if (noRecipient === settingConst.noRecipient.CLOSE) {
+				if (removed || noRecipient === settingConst.noRecipient.CLOSE) {
 					emailValues.status = emailConst.status.BOUNCED;
 					emailValues.message = `Recipient not found: <${email}>`;
 				}
@@ -1047,19 +1107,15 @@ const emailService = {
 
 		}
 
-		const bouncedEmail = emailDataList.find(emailRow => emailRow.status === emailConst.status.BOUNCED);
-
-
-		let status = emailConst.status.DELIVERED;
-		let message = ''
-		//如果有拒收邮件，就把发件人的邮件改成拒收
-		if (bouncedEmail) {
-			const messageJson = { message: bouncedEmail.message };
-			message = JSON.stringify(messageJson);
-			status = emailConst.status.BOUNCED;
-		}
-
-		await orm(c).update(email).set({ status, message: message }).where(eq(email.emailId, sendEmailData.emailId)).run();
+		const bounced = emailDataList.filter(row => row.status === emailConst.status.BOUNCED);
+		const status = bounced.length ? emailConst.status.BOUNCED : emailConst.status.DELIVERED;
+		const message = bounced.length ? JSON.stringify({
+			message: bounced.map(row => row.message).join('\n'),
+			failedRecipients: bounced.map(row => row.toEmail)
+		}) : '';
+		await orm(c).update(email).set({ status, message }).where(eq(email.emailId, sendEmailData.emailId)).run();
+		// Only the sender may see the complete failure list (including Bcc).
+		Object.assign(sendEmailData, { status, message });
 
 		return emailRowList;
 	},
@@ -1374,18 +1430,17 @@ const emailService = {
 	},
 
 	async completeReceiveAll(c) {
-		// 用 EXISTS 走 status=6 部分索引 + account 主键；避免 IN (SELECT account_id FROM account) 触发全盘扫描
+		// Only recover interrupted incoming writes. Preserve any attachment warning.
 		await c.env.db.prepare(
 			`UPDATE email
-			 SET status = ${emailConst.status.RECEIVE}
-			 WHERE status = ${emailConst.status.SAVING}
-			   AND EXISTS (SELECT 1 FROM account WHERE account.account_id = email.account_id)`
+			 SET is_del = ${isDel.NORMAL}, status = CASE WHEN EXISTS (
+				SELECT 1 FROM account WHERE account.account_id=email.account_id
+					AND account.user_id=email.user_id AND account.is_del=${isDel.NORMAL}
+			 ) THEN ${emailConst.status.RECEIVE} ELSE ${emailConst.status.NOONE} END
+			 WHERE status = ${emailConst.status.SAVING} AND type = ${emailConst.type.RECEIVE}
+			   AND create_time < datetime('now', '-15 minutes')`
 		).run();
-		await c.env.db.prepare(
-			`UPDATE email
-			 SET status = ${emailConst.status.NOONE}
-			 WHERE status = ${emailConst.status.SAVING}`
-		).run();
+		await repairInboundAttachments(c.env).catch(() => console.error('Attachment recovery unavailable'));
 	},
 
 	async autoClean(c) {
@@ -1443,25 +1498,13 @@ const emailService = {
 	async batchDelete(c, params) {
 		let { sendName, sendEmail, toEmail, subject, startTime, endTime, type  } = params
 
-		let right = type === 'left' || type === 'include'
-		let left = type === 'include'
-
 		const conditions = []
-
-		if (sendName) {
-			conditions.push(like(email.name,`${left ? '%' : ''}${sendName}${right ? '%' : ''}`))
-		}
-
-		if (subject) {
-			conditions.push(like(email.subject,`${left ? '%' : ''}${subject}${right ? '%' : ''}`))
-		}
-
-		if (sendEmail) {
-			conditions.push(like(email.sendEmail,`${left ? '%' : ''}${sendEmail}${right ? '%' : ''}`))
-		}
-
-		if (toEmail) {
-			conditions.push(like(email.toEmail,`${left ? '%' : ''}${toEmail}${right ? '%' : ''}`))
+		for (const [column, value] of [
+			[email.name, sendName], [email.subject, subject], [email.sendEmail, sendEmail], [email.toEmail, toEmail],
+		]) {
+			if (!value) continue;
+			const pattern = literalPattern(value, type || 'exact');
+			conditions.push(sql`${column} LIKE ${pattern} ESCAPE '!'`);
 		}
 
 		if (startTime && endTime) {

@@ -159,7 +159,7 @@ const form = reactive({
 })
 
 const senderOptions = computed(() => {
-  const items = [userStore.user.account, accountStore.currentAccount, ...accountStore.mailboxes]
+  const items = [backReply.mailbox, userStore.user.account, accountStore.currentAccount, ...accountStore.mailboxes]
   return [...new Map(items.filter(item => item?.accountId).map(item => [item.accountId, item])).values()]
 })
 
@@ -295,6 +295,9 @@ async function sendEmail() {
 
   show.value = false
 
+  // Keep the operation ID when retrying a request whose response was lost.
+  form.requestId ||= crypto.randomUUID?.() ||
+    Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('')
   emailSend(form, (e) => {
     percent.value = Math.round((e.loaded * 98) / e.total)
   }).then(async result => {
@@ -304,6 +307,11 @@ async function sendEmail() {
 
     userStore.refreshUserInfo();
 
+    const bounced = emailList.filter(item => item.status === 3)
+    const archiveWarning = emailList.some(item => item.archiveWarning)
+    if (archiveWarning) {
+      ElNotification({ title: t('mailArchiveWarning'), type: 'warning', position: 'bottom-right', duration: 0 })
+    }
     if (result.failedRecipients?.length) {
       form.receiveEmail = result.failedRecipients
       show.value = true
@@ -316,12 +324,32 @@ async function sendEmail() {
       return
     }
 
-    ElNotification({
-      title: t('sendSuccessMsg'),
-      type: "success",
-      message: h('span', {style: 'color: teal'}, email.subject),
-      position: 'bottom-right'
-    })
+    if (bounced.length) {
+      const failed = bounced.flatMap(item => {
+        try { return JSON.parse(item.message).failedRecipients || [item.toEmail] }
+        catch { return [item.toEmail] }
+      })
+      ElNotification({
+        title: t('mailDeliveryFailed'), type: 'error', message: failed.join(', '),
+        position: 'bottom-right', duration: 0
+      })
+      // Keep successful recipients out of retries, preserving To/Cc/Bcc.
+      const failedSet = new Set(failed.map(value => value.toLowerCase()))
+      for (const field of ['receiveEmail', 'cc', 'bcc']) {
+        form[field] = form[field].filter(value => failedSet.has(value.toLowerCase()))
+      }
+      form.requestId = null
+      show.value = true
+      return
+    }
+    if (!archiveWarning) {
+      ElNotification({
+        title: t('sendSuccessMsg'),
+        type: "success",
+        message: h('span', {style: 'color: teal'}, email.subject),
+        position: 'bottom-right'
+      })
+    }
 
     if (form.draftId) {
       try {
@@ -355,6 +383,7 @@ async function sendEmail() {
 
 function resetForm() {
   resetAfterLeave = false
+  form.requestId = null
   form.receiveEmail = []
   form.cc = []
   form.bcc = []
@@ -369,6 +398,7 @@ function resetForm() {
   showCc.value = false
   showBcc.value = false
   expanded.value = false
+  backReply.mailbox = null
   backReply.content = ''
   backReply.subject = ''
   backReply.receiveEmail = []
@@ -411,6 +441,9 @@ function openForward(email) {
 function openReply(email) {
   if (show.value) return editor.value.focus()
   resetForm();
+  if (email.ownedMailbox?.accountId === email.accountId && email.userId === userStore.user.userId) {
+    backReply.mailbox = email.ownedMailbox
+  }
 
   email.subject = email.subject || ''
 
@@ -439,7 +472,7 @@ function openReply(email) {
           ${formatImage(email.content) || `<pre style="font-family: inherit;word-break: break-word;white-space: pre-wrap;margin: 0">${email.text}</pre>`}
       </article>
     </blockquote>`
-    open()
+    open(null, email.accountId)
 
     nextTick(() => {
       backReply.content = editor.value.getContent()
@@ -457,21 +490,23 @@ function formatImage(content) {
   return content.replace(/{{domain}}/g, toOssDomain(domain) + '/');
 }
 
-function open(trigger = null) {
+function open(trigger = null, originalAccountId = null) {
   if (show.value) {
     editor.value.focus()
     return
   }
   if (resetAfterLeave) resetForm()
   opener = trigger
-  if (!accountStore.currentAccount.email) {
+  const sender = senderOptions.value.find(item => item.accountId === originalAccountId)
+    || accountStore.currentAccount
+  if (!sender.email) {
     form.sendEmail = userStore.user.email;
     form.accountId = userStore.user.account.accountId;
     form.name = userStore.user.name;
   } else {
-    form.sendEmail = accountStore.currentAccount.email;
-    form.accountId = accountStore.currentAccount.accountId;
-    form.name = accountStore.currentAccount.name;
+    form.sendEmail = sender.email;
+    form.accountId = sender.accountId;
+    form.name = sender.name;
   }
   show.value = true;
   nextTick(() => {

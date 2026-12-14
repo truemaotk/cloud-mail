@@ -142,7 +142,9 @@ export default {
 		const scope = await mailboxScope(c, params, userId);
 		const labelId = await listLabelId(c, params, userId);
 		const now = Date.now();
-		const columns = { ...emailListColumns, ...statusColumns(userId) };
+		// The sender picker may only have the first page of mailboxes loaded.
+		const columns = { ...emailListColumns, ...statusColumns(userId),
+			ownedMailbox: { accountId: account.accountId, email: account.email, name: account.name } };
 		if (params.folder === 'all-mail') columns.folder = state.folder;
 		const row = await withMailRelations(orm(c).select(columns))
 			.where(and(eq(email.emailId, emailId), filtersFor({ folder: params.folder, labelId }, scope, userId, now))).get();

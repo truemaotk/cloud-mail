@@ -3,7 +3,7 @@ import PostalMime from 'postal-mime';
 import emailService from '../service/email-service';
 import accountService from '../service/account-service';
 import settingService from '../service/setting-service';
-import attService from '../service/att-service';
+import { pendingAttachments, saveInboundAttachments } from '../service/inbound-attachments';
 import constant from '../const/constant';
 import fileUtils from '../utils/file-utils';
 import { emailConst, isDel, settingConst } from '../const/entity-const';
@@ -68,11 +68,9 @@ export async function email(message, env, ctx, relay) {
 			}
 		}
 
-		if (!account) {
-			account = await accountService.catchAllMailbox({ env }, message.to, noRecipient);
-		}
-
-		if (!account && noRecipient === settingConst.noRecipient.CLOSE) {
+		const removed = account?.isDel === isDel.DELETE;
+		account = await accountService.deliveryMailbox({ env }, account, message.to, noRecipient);
+		if (!account && (removed || noRecipient === settingConst.noRecipient.CLOSE)) {
 			message.setReject('Recipient not found');
 			return;
 		}
@@ -152,17 +150,9 @@ export async function email(message, env, ctx, relay) {
 			if (!emailRow || !notify) return;
 			ctx.waitUntil(chatBotService.deliverDue(env.db, 4).catch(() => console.error('Chat bot delivery queue failed')));
 		} else {
+			if (attachments.length) params.message = pendingAttachments(attachments);
 			emailRow = await emailService.receive({ env }, params, cidAttachments, r2Domain);
-			attachments.forEach(attachment => {
-				attachment.emailId = emailRow.emailId;
-				attachment.userId = emailRow.userId;
-				attachment.accountId = emailRow.accountId;
-			});
-			try {
-				if (attachments.length) await attService.addAtt({ env }, attachments);
-			} catch (error) {
-				console.error(error);
-			}
+			if (attachments.length) await saveInboundAttachments(env, emailRow, attachments);
 			emailRow = await emailService.completeReceive({ env }, receiveStatus, emailRow.emailId);
 			if (!notify) return;
 			await chatBotService.forward(env, ctx, [emailRow]);

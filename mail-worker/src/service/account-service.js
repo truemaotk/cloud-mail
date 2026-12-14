@@ -113,6 +113,13 @@ const accountService = {
 		return orm(c).select().from(account).where(sql`${account.email} COLLATE NOCASE = ${email}`).get();
 	},
 
+	// A removed alias may only fall back to the same owner's catch-all.
+	async deliveryMailbox(c, matched, recipient, noRecipient, cache) {
+		if (matched && matched.isDel !== isDel.DELETE) return matched;
+		const owner = await this.catchAllMailbox(c, recipient, noRecipient, cache);
+		if (!matched || owner?.userId === matched.userId) return owner;
+	},
+
 	// Only an explicitly configured, active administrator mailbox can collect unmatched mail.
 	async catchAllMailbox(c, recipient, noRecipient, cache = {}) {
 		const { admin, CATCH_ALL_TO_ADMIN } = c.env;

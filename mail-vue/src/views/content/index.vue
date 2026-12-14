@@ -44,6 +44,10 @@
                         </dd>
                         <dt>{{ $t('recipient') }}：</dt>
                         <dd>{{ recipientAddresses || email.toEmail || '—' }}</dd>
+                        <template v-if="deliveryAddress && recipientAddresses && deliveryAddress !== recipientAddresses">
+                          <dt>{{ $t('mailDeliveredTo') }}：</dt>
+                          <dd>{{ deliveryAddress }}</dd>
+                        </template>
                         <dt v-if="copyAddresses">{{ $t('mailCc') }}：</dt>
                         <dd v-if="copyAddresses">{{ copyAddresses }}</dd>
                         <dt v-if="blindCopyAddresses">{{ $t('mailBcc') }}：</dt>
@@ -82,6 +86,7 @@
                 </el-dropdown>
               </div>
             </div>
+            <el-alert v-if="attachmentWarning" :closable="false" :title="$t(email.type === 0 ? 'mailAttachmentWarning' : 'mailArchiveWarning')" class="email-msg" type="warning" show-icon />
             <el-alert v-if="email.status === 3" :closable="false" :title="toMessage(email.message)" class="email-msg" type="error" show-icon />
             <el-alert v-if="email.status === 4" :closable="false" :title="$t('complained')" class="email-msg" type="warning" show-icon />
             <el-alert v-if="email.status === 5" :closable="false" :title="$t('delayed')" class="email-msg" type="warning" show-icon />
@@ -228,6 +233,8 @@ function addresses(value) {
   }
 }
 const recipientAddresses = computed(() => addresses(email.value.recipient))
+const deliveryAddress = computed(() => email.value.type === 0 &&
+  (!email.value.userId || email.value.userId === userStore.user.userId) ? email.value.toEmail : '')
 const multipleRecipients = computed(() => [email.value.recipient, email.value.cc, email.value.bcc]
   .flatMap(list => addresses(list).split('、')).filter(Boolean).length > 1)
 const receiptEvents = computed(() => {
@@ -239,6 +246,7 @@ const receiptEvents = computed(() => {
   ]
 })
 const recipientShort = computed(() => {
+  if (deliveryAddress.value && deliveryAddress.value !== recipientAddresses.value) return deliveryAddress.value
   const list = (recipientAddresses.value || email.value.toEmail || '').split('、').filter(Boolean)
   if (!list.length) return '—'
   return list.length > 1 ? `${list[0]} +${list.length - 1}` : list[0]
@@ -333,6 +341,11 @@ function openReply() {
 function openForward() {
   uiStore.writerRef.openForward(email.value)
 }
+
+const attachmentWarning = computed(() => {
+  try { return JSON.parse(email.value.message || '{}')?.attachmentWarning === true }
+  catch { return false }
+})
 
 function toMessage(message) {
   try {

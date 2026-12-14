@@ -72,9 +72,10 @@ export async function handleResendWebhook(c) {
 		const message = event.type === 'email.bounced' ? JSON.stringify(event.data.bounce || {})
 			: event.type === 'email.failed' ? event.data.failed?.reason || null : null;
 		// Update the legacy delivery badge only for newer transport events, independently of opens.
-		statements.push(db.prepare(`UPDATE email SET status=?, message=? WHERE email_id IN
+		statements.push(db.prepare(`UPDATE email SET status=?, message=CASE
+			WHEN message='{"attachmentWarning":true}' AND ? IS NULL THEN message ELSE ? END WHERE email_id IN
 			(SELECT email_id FROM resend_receipt WHERE ${scope} AND (status_at IS NULL OR status_at < ?))`)
-			.bind(status, message, row.email_id, account, at));
+			.bind(status, message, message, row.email_id, account, at));
 		statements.push(db.prepare(`UPDATE resend_receipt SET status_at=max(coalesce(status_at,?),?) WHERE ${scope}`)
 			.bind(at, at, row.email_id, account));
 	}

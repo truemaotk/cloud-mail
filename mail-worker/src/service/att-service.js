@@ -21,12 +21,16 @@ export async function putAttachmentObjects(c, attachments) {
 	}
 }
 
-const attService = {
-	async addAtt(c, attachments) {
-		await putAttachmentObjects(c, attachments);
-		await orm(c).insert(att).values(attachments).run();
-	},
+// Retrying the content-addressed object write never re-submits the email.
+async function archiveObject(c, key, data, metadata) {
+	try {
+		await r2Service.putObj(c, key, data, metadata);
+	} catch {
+		await r2Service.putObj(c, key, data, metadata);
+	}
+}
 
+const attService = {
 	list(c, params, userId) {
 		const { emailId } = params;
 
@@ -40,7 +44,7 @@ const attService = {
 		).all();
 	},
 
-	async toImageUrlHtml(c, content) {
+	async toImageUrlHtml(c, content, operationId) {
 
 		const { r2Domain } = await settingService.query(c);
 
@@ -49,6 +53,7 @@ const attService = {
 		const images = Array.from(document.querySelectorAll('img'));
 
 		let imageDataList = [];
+		const nextCid = () => operationId ? operationId + '-' + imageDataList.length : uuidv4().replace(/-/g, '');
 
 		for (const img of images) {
 
@@ -57,7 +62,7 @@ const attService = {
 			if (src && src.startsWith('data:image')) {
 				const file = fileUtils.base64ToFile(src);
 				const buff = await file.arrayBuffer();
-				const cid = uuidv4().replace(/-/g, '');
+				const cid = nextCid();
 				const key = constant.ATTACHMENT_PREFIX + await fileUtils.getBuffHash(buff) + fileUtils.getExtFileName(file.name);
 
 				img.setAttribute('src', 'cid:' + cid);
@@ -77,7 +82,7 @@ const attService = {
 			//邮件正文站内图片转cid附件
 			if (src && (src.startsWith(domainUtils.toOssDomain(r2Domain)) || src.startsWith('attachments/'))) {
 
-				const cid = uuidv4().replace(/-/g, '')
+				const cid = nextCid();
 				img.setAttribute('src', 'cid:' + cid);
 
 				const attData = {};
@@ -155,15 +160,14 @@ const attService = {
 			attDataList.push(attData);
 		}
 
-		await orm(c).insert(att).values(attDataList).run();
-
 		for (let att of attList) {
-			await r2Service.putObj(c, att.key, att.buff, {
+			await archiveObject(c, att.key, att.buff, {
 				contentType: att.type,
 				contentDisposition: `attachment;filename=${att.filename}`
 			});
 		}
 
+		await orm(c).insert(att).values(attDataList).run();
 	},
 
 	async saveArticleAtt(c, attDataList, userId, accountId, emailId) {
@@ -176,7 +180,7 @@ const attService = {
 			if (!attData.buff) {
 				continue;
 			}
-			await r2Service.putObj(c, attData.key, attData.buff, {
+			await archiveObject(c, attData.key, attData.buff, {
 				contentType: attData.mimeType,
 				cacheControl: `max-age=259200`,
 				contentDisposition: `inline;filename=${attData.filename}`
