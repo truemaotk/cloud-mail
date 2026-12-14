@@ -187,7 +187,8 @@
 <script setup>
 import PaneGrip from '@/components/pane-grip/index.vue'
 import { useElementSize } from '@vueuse/core'
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { isEqual } from 'lodash-es'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -288,6 +289,7 @@ const savedWidth = Number(localStorage.getItem('mail-list-px'))
 const listWidth = ref(savedWidth >= minListWidth && savedWidth <= 560 ? savedWidth : 0)
 const pageSize = 25
 let listVersion = 0
+let backgroundVersion = 0
 let readerVersion = 0
 let timer
 let wakeTimer
@@ -363,10 +365,32 @@ function toggleSelected(id, checked) {
   selected.value = checked ? [...selected.value, id] : selected.value.filter(item => item !== id)
 }
 
-async function reload() {
+function listIsInUse() {
+  return selected.value.length || updatingRead.size || starring.size || deleting.value
+}
+
+// Preserve the visible message when new rows are prepended above a scrolled list.
+function scrollAnchor() {
+  const wrap = listBody.value?.wrapRef
+  if (!wrap?.scrollTop) return
+  const top = wrap.getBoundingClientRect().top
+  const row = Array.from(wrap.querySelectorAll('.message-row')).find(el => el.getBoundingClientRect().bottom > top)
+  if (!row) return
+  const before = row.getBoundingClientRect().top
+  return () => {
+    if (wrap.contains(row)) wrap.scrollTop += row.getBoundingClientRect().top - before
+  }
+}
+
+async function reload({ background = false, updateCounts = false } = {}) {
+  if (background && (backgroundVersion || loading.value || refreshing.value || listIsInUse())) return
   const version = ++listVersion
-  loading.value = true
-  failed.value = false
+  if (background) {
+    backgroundVersion = version
+  } else {
+    loading.value = true
+    failed.value = false
+  }
   const folder = props.folder
   const accountId = scopedAccountId.value
   try {
@@ -377,7 +401,7 @@ async function reload() {
       result = await allEmailList({
         offset: offset.value, size: pageSize, full: 0,
         type: adminType.value, timeSort: adminSort.value, [type]: text,
-      })
+      }, background)
     } else if (isDraft.value) {
       const draftsList = await db.value.draft.orderBy('createTime').reverse().toArray()
       drafts.count = draftsList.length
@@ -393,21 +417,30 @@ async function reload() {
       result = { total: found.length, list: found.slice(offset.value, offset.value + pageSize) }
     } else {
       if (!isAllMail.value && !accountId) return
-      result = await workspaceList(folder, accountId, offset.value, pageSize, search.value, unreadOnly.value, labelId.value)
+      result = await workspaceList(folder, accountId, offset.value, pageSize, search.value, unreadOnly.value, labelId.value, background)
     }
-    if (version !== listVersion) return
+    if (version !== listVersion || (background && listIsInUse())) return
+    failed.value = false
     if (offset.value && offset.value >= result.total) {
       offset.value = Math.max(0, Math.floor((result.total - 1) / pageSize) * pageSize)
       return reload()
     }
+    scheduleSnoozedRefresh(result.nextSnoozeAt)
+    if (background && total.value === result.total && isEqual(rows.value, result.list)) return
+    const restore = background && scrollAnchor()
     rows.value = result.list
     total.value = result.total
-    selected.value = selected.value.filter(id => rows.value.some(row => rowId(row) === id))
-    scheduleSnoozedRefresh(result.nextSnoozeAt)
+    if (background) {
+      if (restore) await nextTick(() => { if (version === listVersion) restore() })
+      if (updateCounts && version === listVersion && !isAdmin.value) await emailStore.refreshUnreadCounts()
+    } else {
+      selected.value = selected.value.filter(id => rows.value.some(row => rowId(row) === id))
+    }
   } catch {
-    if (version === listVersion) failed.value = true
+    if (!background && version === listVersion) failed.value = true
   } finally {
-    if (version === listVersion) loading.value = false
+    if (background) backgroundVersion = 0
+    else if (version === listVersion) loading.value = false
   }
 }
 
@@ -415,8 +448,12 @@ function scheduleSnoozedRefresh(timestamp) {
   window.clearTimeout(wakeTimer)
   if (timestamp) {
     wakeTimer = window.setTimeout(() => {
-      if (loading.value) return
-      reload()
+      // Unlike the regular poll, a snooze deadline only fires once.
+      if (loading.value || refreshing.value || backgroundVersion || listIsInUse()) {
+        scheduleSnoozedRefresh(Date.now() + 1000)
+        return
+      }
+      reload({ background: true })
       emailStore.refreshUnreadCounts()
     }, Math.min(2_147_483_647, Math.max(100, timestamp - Date.now() + 100)))
   }
@@ -490,9 +527,9 @@ watch([() => props.folder, scopedAccountId,
 watch(() => emailStore.workspaceRevision, () => reload())
 watch(() => emailStore.newMail, arrival => {
   if (!arrival || refreshing.value || selected.value.length || offset.value) return
-  if (isAllMail.value || (isAdmin.value && ['receive', 'all'].includes(adminType.value))) reload()
+  if (isAllMail.value || (isAdmin.value && ['receive', 'all'].includes(adminType.value))) reload({ background: true })
   if (props.folder === 'inbox' && (accountStore.currentAccount?.allReceive ? arrival.inboxes.length
-    : arrival.inboxes.includes(accountStore.currentAccountId))) reload()
+    : arrival.inboxes.includes(accountStore.currentAccountId))) reload({ background: true })
 })
 watch(() => labelStore.lastMessageChange, change => {
   if (!change || isAdmin.value || isDraft.value) return
@@ -571,6 +608,7 @@ async function markRead(ids, unread, { automatic = false } = {}) {
   for (const id of ids) updatingRead.add(id)
   try {
     await emailRead(ids, unread)
+    if (backgroundVersion === listVersion) listVersion++
     applyRead(ids, unread)
     if (props.folder === folder && unread && ids.includes(messageId.value)) closeReader()
     if (loading.value || (!automatic && unreadOnly.value)) reload()
@@ -588,6 +626,7 @@ async function toggleStar(row) {
   starring.add(id)
   try {
     await (value ? starAdd(id) : starCancel(id))
+    if (backgroundVersion === listVersion) listVersion++
     const listRow = rows.value.find(item => item.emailId === id)
     if (listRow) listRow.isStar = value
     if (activeMessage.value?.emailId === id) activeMessage.value.isStar = value
@@ -666,7 +705,7 @@ onMounted(() => {
     const autoRefresh = isAllMail.value || props.folder === 'inbox' || (isAdmin.value && ['receive', 'all'].includes(adminType.value))
     if (autoRefresh && interval > 1 && ticks % interval === 0 && !loading.value
         && !refreshing.value && !document.hidden && !selected.value.length && !offset.value) {
-      reload()
+      reload({ background: true, updateCounts: true })
     }
   }, 1000)
 })

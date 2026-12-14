@@ -21,7 +21,7 @@ http.interceptors.response.use((res) => {
             const noMsg = res.config.noMsg;
             const data = res.data
 
-            if (noMsg) {
+            if (noMsg || (res.config.background && data.code !== 401)) {
 
                 data.code === 200 ? resolve(data.data) : reject(data)
 
@@ -71,6 +71,7 @@ http.interceptors.response.use((res) => {
     },
     (error) => {
 
+        if (error.config?.background) return Promise.reject(error)
         if (error.status === 403) {
             location.reload();
             return;

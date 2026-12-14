@@ -14,18 +14,18 @@ export function emailLatest(emailId, accountId, allReceive) {
 }
 
 export function emailUnreadCounts() {
-    return http.get('/email/unreadCounts', {params: {withLatest: 1}, noMsg: true, timeout: 10000})
+    return http.get('/email/unreadCounts', {params: {withLatest: 1}, noMsg: true, background: true, timeout: 10000})
 }
 
 export function emailRead(emailIds, unread = false) {
     return http.put('/email/read', {emailIds, unread})
 }
 
-export function workspaceList(folder, accountId, offset, size, search, unread, labelId) {
+export function workspaceList(folder, accountId, offset, size, search, unread, labelId, background = false) {
     return http.get('/email/workspace/list', { params: {
         folder, accountId, offset, size, labelId, unread: unread ? 1 : 0,
         searchType: search?.type, text: search?.text, startDate: search?.startDate, endDate: search?.endDate,
-    }, timeout: 15000 })
+    }, background, timeout: 15000 })
 }
 
 export function workspaceDetail(folder, accountId, emailId, labelId) {
